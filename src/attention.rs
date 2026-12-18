@@ -58,7 +58,10 @@ pub fn refresh(
             let send = proxy.clone();
             let first = std::cell::Cell::new(true);
             let view = WebViewBuilder::new_with_web_context(context)
-                .with_html(include_str!("../ui/attention.html"))
+                .with_html(
+                    include_str!("../ui/attention.html")
+                        .replace("/*glow*/", include_str!("../ui/glow.js")),
+                )
                 .with_devtools(false)
                 .with_navigation_handler(move |_| first.replace(false))
                 .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)

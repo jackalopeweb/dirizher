@@ -179,7 +179,7 @@ pub fn corners(window: &Window) {
     if size.width == 0 || size.height == 0 {
         return;
     }
-    let diameter = (60. * window.scale_factor()).round() as i32;
+    let diameter = (76. * window.scale_factor()).round() as i32;
     unsafe {
         let region = if window.is_maximized() {
             std::ptr::null_mut()

@@ -153,14 +153,9 @@ button {
   min-height: 42px;
   border-radius: 22px;
   padding: 0 18px;
-  transition:
-    transform 0.15s,
-    filter 0.15s;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
-button:hover {
-  filter: brightness(0.95);
-  transform: scale(1.035);
-}
+
 button:active {
   transform: scale(0.98);
 }
@@ -208,7 +203,6 @@ p {
   overflow-wrap: anywhere;
 }
 main {
-  max-width: 1750px;
   margin: auto;
   padding: 0 24px 24px;
 }
@@ -273,9 +267,7 @@ header {
   color: white;
   background: var(--ink);
 }
-.dark:hover {
-  background: #34353d;
-}
+
 .round {
   padding: 0;
   min-width: 42px;
@@ -360,7 +352,8 @@ header {
   color: var(--dim);
 }
 .filters button.current {
-  background: white;
+  position: relative;
+  isolation: isolate;
   color: var(--ink);
 }
 .filters button b {
@@ -540,9 +533,7 @@ header {
   font-size: 14px;
   overflow-wrap: anywhere;
 }
-.student {
-  max-width: 750px;
-}
+
 .student .board {
   min-height: calc(100vh - 112px);
 }
@@ -823,11 +814,11 @@ main {
 }
 .side,
 .board {
-  border-radius: 16px;
+  border-radius: 28px;
 }
 .count,
 .details {
-  border-radius: 11px;
+  border-radius: 18px;
 }
 @media (min-width: 801px) {
   .top,
@@ -891,9 +882,7 @@ main {
   background: var(--ink);
   color: white;
 }
-.tile:hover {
-  transform: scale(1.018);
-}
+
 .preferences .tile {
   min-height: 88px;
   font-size: 15px;
@@ -999,12 +988,7 @@ header .row {
   stroke-width: 1.9;
   stroke-linecap: round;
 }
-#caption button:hover {
-  background: white;
-}
-#caption button:last-child:hover {
-  background: #ffdbd3;
-}
+
 .manage,
 .gate {
   display: flex;
@@ -1134,4 +1118,83 @@ header .row {
   font-size: 13px;
   padding: 7px;
   background: var(--violet);
+}
+html {
+  background: linear-gradient(transparent, transparent);
+  overflow: hidden;
+}
+body {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  border-radius: 42px;
+}
+html.maximized body {
+  border-radius: 0;
+}
+.maximized .grip {
+  display: none;
+}
+header {
+  padding-inline: 13px;
+}
+.picker .tile {
+  border-radius: 28px;
+}
+.filters button.current::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: white;
+  z-index: -1;
+  border-radius: inherit;
+}
+@media (min-width: 1450px) {
+  .top {
+    grid-template-columns: clamp(300px, 17vw, 370px) minmax(0, 1fr);
+  }
+  .teacher .art {
+    width: clamp(310px, min(22vw, 42vh), 525px);
+  }
+  .student .art {
+    width: clamp(245px, min(21vw, 36vh), 440px);
+  }
+  .center h2 {
+    font-size: clamp(24px, 1.4vw, 36px);
+  }
+  .cards {
+    grid-template-columns: repeat(auto-fill, minmax(clamp(235px, 12vw, 325px), 1fr));
+  }
+}
+@media (max-width: 590px) {
+  header {
+    padding: 0 6px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog[open] {
+    animation: arrive 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  dialog[open]::backdrop {
+    animation: appear 0.24s ease-out;
+  }
+  .filters button.current::before {
+    animation: slideTab 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes slideTab {
+    from {
+      transform: translate(var(--dx, 0px), var(--dy, 0px)) scaleX(var(--sx, 1));
+    }
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: scale(0.94);
+    }
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
 }

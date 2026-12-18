@@ -52,9 +52,7 @@
       cursor: pointer;
       transition: transform 0.2s;
     }
-    button:hover {
-      transform: scale(1.04);
-    }
+
     input {
       width: 165px;
     }
@@ -67,47 +65,129 @@
       bottom: 3vh;
     }
     @media (prefers-reduced-motion: no-preference) {
+      #bodyRig {
+        transform-origin: 205px 245px;
+        animation: breathe 5s ease-in-out infinite;
+      }
       #hand {
-        transform-origin: 327px 149px;
-        animation: point 3.2s ease-in-out infinite;
+        transform-origin: 313px 157px;
+        animation: point 5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      #wrist {
+        transform-origin: 362px 139px;
+        animation: flick 5s ease-in-out infinite;
+      }
+      #face {
+        animation: look 5s ease-in-out infinite;
       }
       #eyes {
-        transform-origin: 223px 134px;
-        animation: blink 4s infinite;
+        transform-origin: 223px 128px;
+        animation: blink 5s infinite;
       }
       #spark {
-        transform-origin: 435px 55px;
-        animation: pulse 1.6s ease infinite;
+        transform-origin: 435px 53px;
+        animation: flash 5s ease-in-out infinite;
+      }
+      #left {
+        transform-origin: 106px 150px;
+        animation: swing 5s ease-in-out infinite;
+      }
+    }
+    @keyframes breathe {
+      0%,
+      100% {
+        transform: none;
+      }
+      40% {
+        transform: translateY(-4px) rotate(-1.5deg);
+      }
+      65% {
+        transform: rotate(1deg);
+      }
+    }
+    @keyframes look {
+      0%,
+      15%,
+      90%,
+      100% {
+        transform: translateX(-22px);
+      }
+      32%,
+      68% {
+        transform: translate(1px, -5px);
       }
     }
     @keyframes point {
       0%,
-      55%,
+      12%,
+      95%,
       100% {
-        transform: rotate(0);
+        transform: rotate(26deg);
       }
       22% {
-        transform: rotate(-13deg);
+        transform: rotate(34deg);
+      }
+      38% {
+        transform: rotate(-6deg);
+      }
+      48%,
+      70% {
+        transform: rotate(0);
+      }
+    }
+    @keyframes flick {
+      0%,
+      18%,
+      95%,
+      100% {
+        transform: rotate(13deg);
       }
       32% {
-        transform: rotate(4deg);
+        transform: rotate(-9deg);
+      }
+      47%,
+      70% {
+        transform: none;
       }
     }
     @keyframes blink {
       0%,
-      48%,
-      52%,
+      10%,
+      14%,
+      78%,
+      82%,
       100% {
         transform: scaleY(1);
       }
-      50% {
-        transform: scaleY(0.08);
+      12%,
+      80% {
+        transform: scaleY(0.06);
       }
     }
-    @keyframes pulse {
-      50% {
-        transform: scale(0.7);
-        opacity: 0.5;
+    @keyframes flash {
+      0%,
+      35%,
+      76%,
+      100% {
+        opacity: 0;
+        transform: scale(0.3);
+      }
+      49% {
+        opacity: 1;
+        transform: scale(1.13);
+      }
+      62% {
+        opacity: 1;
+        transform: scale(0.84);
+      }
+    }
+    @keyframes swing {
+      0%,
+      100% {
+        transform: none;
+      }
+      43% {
+        transform: rotate(14deg);
       }
     }
   </style>
@@ -122,18 +202,28 @@
     <ellipse cx="204" cy="271" rx="131" ry="11" fill="#bcbce9" stroke="none" />
     <path d="M182 210l-9 44h67l-10-44z" />
     <rect x="147" y="249" width="118" height="17" rx="8" />
-    <path d="M108 151Q36 182 74 203" fill="none" stroke-width="13" />
-    <circle cx="76" cy="202" r="20" fill="#ffe784" />
-    <rect x="89" y="54" width="233" height="167" rx="33" fill="#22222b" />
-    <rect x="102" y="66" width="207" height="133" rx="22" />
-    <path id="eyes" d="M201 122v11m56-11v11" stroke-width="11" />
-    <path d="M215 149q14 17 28 0" fill="none" stroke-width="6" />
-    <path d="M206 211l-26-12v25l26-13 26 13v-25z" fill="#ffe784" />
-    <g id="hand">
-      <path d="M319 162q33 28 47-27" fill="none" stroke-width="13" />
-      <path d="M350 153L421 67" stroke-width="9" />
-      <path d="M367 131L421 67" stroke="white" stroke-width="4" />
-      <circle cx="362" cy="139" r="19" fill="#ffe784" />
+    <g id="bodyRig">
+      <g id="left">
+        <path d="M108 151Q36 182 74 203" fill="none" stroke-width="13" />
+        <circle cx="76" cy="202" r="20" fill="#ffe784" />
+      </g>
+      <rect x="89" y="54" width="233" height="167" rx="33" fill="#22222b" />
+      <rect x="102" y="66" width="207" height="133" rx="22" />
+      <g id="face">
+        <path stroke="#ffb5a2" stroke-width="8" d="M181 148h11m74 0h11" />
+        <path id="eyes" d="M201 122v11m56-11v11" stroke-width="11" />
+        <path d="M215 149q14 17 28 0" fill="none" stroke-width="6" />
+      </g>
+      <path d="M206 211l-26-12v25l26-13 26 13v-25z" fill="#ffe784" />
+      <g id="hand">
+        <path d="M319 162q33 28 47-27" fill="none" stroke-width="13" />
+        <g id="wrist">
+          <path d="M350 153L421 67" stroke-width="9" />
+          <path d="M367 131L421 67" stroke="white" stroke-width="4" />
+          <circle cx="362" cy="139" r="19" fill="#ffe784" />
+        </g>
+        <path fill="none" stroke-width="3" d="M354 127q7-4 12 2m-5 5q6-3 10 2" />
+      </g>
     </g>
     <path id="spark" d="M435 23q2 28 28 30-26 3-28 30-3-27-28-30 25-2 28-30z" fill="#ffe784" />
     <path d="M45 77h28M59 63v28M403 210h20m-10-10v20" />
@@ -155,6 +245,7 @@
   </form>
   <output></output>
   <script>
+    /*glow*/
     const form = document.querySelector("form"),
       pin = document.querySelector("input"),
       openPin = document.querySelector("#openPin");

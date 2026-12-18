@@ -89,6 +89,7 @@ fn run() -> Result<()> {
     let window = WindowBuilder::new()
         .with_title(title)
         .with_decorations(false)
+        .with_transparent(true)
         .with_undecorated_shadow(false)
         .with_visible(!in_tray)
         .with_window_icon(Icon::from_resource(1, None).ok())
@@ -101,7 +102,14 @@ fn run() -> Result<()> {
         .build(&events)?;
     let html = include_str!("../ui/index.html")
         .replace("/*theme*/", include_str!("../ui/style.css"))
-        .replace("/*app*/", include_str!("../ui/app.js"));
+        .replace(
+            "/*app*/",
+            concat!(
+                include_str!("../ui/glow.js"),
+                "\n",
+                include_str!("../ui/app.js")
+            ),
+        );
     let proxy = events.create_proxy();
     choose::corners(&window);
     let mut bounds = (
@@ -121,6 +129,7 @@ fn run() -> Result<()> {
     let mut context = WebContext::new(Some(base.join("ui-v41")));
     let first_page = std::cell::Cell::new(true);
     let view = WebViewBuilder::new_with_web_context(&mut context)
+        .with_transparent(true)
         .with_html(html)
         .with_devtools(false)
         // NavigateToString reports the initial inline document as a data URL.
@@ -153,6 +162,12 @@ fn run() -> Result<()> {
                     window.scale_factor(),
                 );
                 if now != bounds {
+                    if bounds.1 != now.1 {
+                        let _ = view.evaluate_script(&format!(
+                            "document.documentElement.classList.toggle('maximized',{})",
+                            now.1
+                        ));
+                    }
                     bounds = now;
                     choose::corners(&window);
                 }

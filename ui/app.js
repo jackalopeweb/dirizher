@@ -419,6 +419,7 @@ document.addEventListener("click", (event) => {
   if ("dismiss" in d) dialog.close();
   if (d.action) send(d.action);
   if (d.filter) {
+    const origin = root.querySelector(".filters .current").getBoundingClientRect();
     const positions = new Map(
       [...root.querySelectorAll(".rename")].map((el) => [
         el.dataset.rename,
@@ -427,6 +428,11 @@ document.addEventListener("click", (event) => {
     );
     filter = d.filter;
     renderPage(state, true);
+    const tab = root.querySelector(".filters .current"),
+      dest = tab.getBoundingClientRect();
+    tab.style.setProperty("--dx", origin.x + origin.width / 2 - dest.x - dest.width / 2 + "px");
+    tab.style.setProperty("--dy", origin.y - dest.y + "px");
+    tab.style.setProperty("--sx", origin.width / dest.width);
     enter(root.querySelector(".center"));
     if (!reduced())
       for (const el of root.querySelectorAll(".rename")) {
@@ -435,7 +441,7 @@ document.addEventListener("click", (event) => {
         if (old)
           el.closest(".card").animate(
             [{ transform: `translate(${old.x - now.x}px,${old.y - now.y}px)` }, { transform: "none" }],
-            { duration: 300, easing: "ease-out" },
+            { duration: 420, easing: "cubic-bezier(.2,.8,.2,1)" },
           );
         else enter(el.closest(".card"));
       }
@@ -542,7 +548,7 @@ function enter(node, delay = 0) {
         { opacity: 0, transform: "scale(.96)" },
         { opacity: 1, transform: "scale(1)" },
       ],
-      { duration: 280, delay, easing: "ease-out", fill: "backwards" },
+      { duration: 410, delay, easing: "cubic-bezier(.22,1,.36,1)", fill: "backwards" },
     );
 }
 function clip(node) {
@@ -564,21 +570,21 @@ window.roleReady = async (s) => {
     }).finished;
   await morph(start, full, 320);
   window.ipc.postMessage("role:fit");
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   state = undefined;
   filter = "all";
   previous = lastPage = "";
   recent.clear();
   welcomeShown = false;
   caption.hidden = false;
-  window.scrollTo(0, 0);
+  document.body.scrollTo(0, 0);
   renderPage(queued || s, true);
   const teacher = s.role === "teacher";
   const target = root.querySelector(teacher ? ".count" : ".board");
   root
     .querySelectorAll("header,.filters,.details," + (teacher ? ".board" : ".board > *"))
-    .forEach((el, i) => enter(el, 110 + i * 45));
-  await morph(full, clip(target), 490);
+    .forEach((el, i) => enter(el, 90 + i * 40));
+  await morph(full, clip(target), 560);
   wash.remove();
   pending = null;
   renderPage(queued || s, true);
