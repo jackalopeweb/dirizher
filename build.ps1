@@ -71,11 +71,6 @@ $hashes = foreach ($role in @('teacher','student')) {
     $notice = Join-Path $folder 'THIRD-PARTY-NOTICES.txt'
     [IO.File]::WriteAllText($notice,$licenses.ToString())
     $files = @($exe,$notice)
-    if ($gnu) {
-        $dll = Join-Path $folder 'WebView2Loader.dll'
-        Copy-Item -LiteralPath $loader.FullName -Destination $dll -Force
-        $files += $dll
-    }
     $archive = "dirizher-$role-$version-win64.zip"
     $dest = Join-Path $out $archive
     Compress-Archive -LiteralPath $files -DestinationPath $dest -Force

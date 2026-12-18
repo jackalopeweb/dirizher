@@ -13,6 +13,10 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Profile {
+    #[serde(default)]
+    pub startup: Option<bool>,
+    #[serde(default)]
+    pub pin_verifier: Option<String>,
     pub public: [u8; 32],
     pub secret: [u8; 32],
     // Full public key (hex) -> display name at enrollment.
@@ -41,6 +45,8 @@ impl Profile {
         }
         let pair = wire::builder()?.generate_keypair()?;
         let profile = Self {
+            startup: None,
+            pin_verifier: None,
             public: pair.public.as_slice().try_into()?,
             secret: pair.private.as_slice().try_into()?,
             trusted: BTreeMap::new(),

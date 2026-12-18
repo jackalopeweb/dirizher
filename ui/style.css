@@ -1,6 +1,67 @@
 .update-button {
   background: var(--paper);
 }
+dialog.preferences {
+  width: min(440px, 94vw);
+  max-height: 92vh;
+}
+.startup,
+.pin-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.startup {
+  border-radius: 18px;
+  background: var(--violet);
+  padding: 16px;
+  margin: 16px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.startup small {
+  display: block;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.preferences .startup input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--ink);
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.preferences .pinfield {
+  font-weight: 600;
+  font-size: 13px;
+  display: block;
+  margin: 9px 0;
+}
+.preferences .pinfield input {
+  margin: 5px 0 0;
+  padding: 11px 14px;
+  font-weight: 400;
+  letter-spacing: 0.025em;
+}
+.preferences #prefError {
+  color: #912e1c;
+  font-weight: 600;
+}
+.preferences #prefError:empty {
+  display: none;
+}
+.foot .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 445px) {
+  .teacher header .badge {
+    display: none;
+  }
+  .teacher header .row {
+    gap: 4px;
+  }
+}
 .update-button.available {
   background: var(--yellow);
 }
@@ -661,5 +722,69 @@ dialog .light {
   * {
     animation: none !important;
     transition: none !important;
+  }
+}
+#caption {
+  display: flex;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: 35px;
+  background: #f4f4fb;
+  user-select: none;
+  padding-left: 17px;
+  border-bottom: 1px solid #eaeaf4;
+}
+#caption span {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 600;
+  color: #56566b;
+}
+#caption button {
+  background: transparent;
+  min-height: 34px;
+  width: 46px;
+  padding: 0;
+  border-radius: 0;
+  font: 18px "Segoe UI";
+  transform: none;
+}
+#caption button:hover {
+  background: #e3e3f2;
+}
+#caption button:last-child:hover {
+  background: #c63640;
+  color: white;
+}
+main header {
+  height: 70px;
+}
+.top,
+.student .board {
+  min-height: calc(100vh - 129px);
+}
+.side,
+.board {
+  border-radius: 20px;
+}
+.count,
+.card,
+.details,
+.offer,
+.request,
+.ticker {
+  border-radius: 15px;
+}
+@media (max-width: 800px) {
+  .top {
+    min-height: auto;
+  }
+  .board {
+    min-height: calc(100vh - 186px);
+  }
+  .student .board {
+    min-height: calc(100vh - 120px);
   }
 }

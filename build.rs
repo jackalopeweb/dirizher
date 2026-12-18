@@ -4,6 +4,19 @@ fn main() {
     println!("cargo:rerun-if-changed=ui/dirizher.ico");
     println!("cargo:rerun-if-env-changed=DIRIZHER_LLVM");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    if env::var("CARGO_CFG_TARGET_ENV").unwrap() == "gnu" {
+        let home = PathBuf::from(env::var_os("CARGO_HOME").unwrap());
+        let file = fs::read_dir(home.join("registry/src"))
+            .unwrap()
+            .flatten()
+            .map(|d| {
+                d.path()
+                    .join("webview2-com-sys-0.39.1/x64/WebView2Loader.dll")
+            })
+            .find(|p| p.exists())
+            .unwrap();
+        fs::copy(file, out.join("WebView2Loader.dll")).unwrap();
+    }
     let llvm = env::var_os("DIRIZHER_LLVM").map(PathBuf::from);
     let version = env!("CARGO_PKG_VERSION");
     let numbers = format!(

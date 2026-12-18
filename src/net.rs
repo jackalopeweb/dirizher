@@ -198,6 +198,7 @@ fn teacher_session(
 ) -> Result<()> {
     let mut accepted = false;
     let mut attempted = std::sync::Weak::new();
+    let mut sent_pin = None;
     loop {
         let decision = {
             let s = shared.lock().unwrap();
@@ -208,11 +209,28 @@ fn teacher_session(
                         && p.code.is_none()
                         && s.profile.trusted.contains_key(id) =>
                 {
-                    if accepted {
+                    let verifier = if p.version.as_deref().is_some_and(|v| {
+                        !updates::older(v, "0.3.0")
+                            && semver::Version::parse(v).is_ok_and(|v| v.pre.is_empty())
+                    }) {
+                        s.profile.pin_verifier.clone()
+                    } else {
+                        None
+                    };
+                    if accepted
+                        && let Some(changed) = verifier.as_ref().filter(|_| sent_pin != verifier)
+                    {
+                        sent_pin = verifier.clone();
+                        Message::PinChanged {
+                            verifier: changed.clone(),
+                        }
+                    } else if accepted {
                         Message::Pong
                     } else {
+                        sent_pin = verifier.clone();
                         Message::Accepted {
                             name: teacher.clone(),
+                            verifier,
                         }
                     }
                 }
@@ -465,11 +483,14 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
             s.error.clear();
             match response {
                 Message::Waiting if !enrolled => peer.code = Some(ch.code.clone()),
-                Message::Accepted { name } => {
+                Message::Accepted { name, verifier } => {
                     let name = wire::name(&name)?;
                     if !enrolled {
                         s.trust(&peer.id, &name)?;
                         enrolled = true;
+                    }
+                    if let Some(value) = verifier {
+                        crate::preferences::sync_pin(&mut s, &value)?;
                     }
                     peer.name = name;
                     peer.online = true;
@@ -477,6 +498,9 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                     s.notice.clear();
                 }
                 Message::Pong if peer.online => {}
+                Message::PinChanged { verifier } if peer.online && enrolled => {
+                    crate::preferences::sync_pin(&mut s, &verifier)?
+                }
                 Message::Refused => {
                     if enrolled {
                         s.notice = "Педагог удалил привязку. Отключись и подключись заново.".into();

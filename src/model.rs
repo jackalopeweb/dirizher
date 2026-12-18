@@ -49,6 +49,8 @@ pub enum Action {
 
 #[derive(Serialize)]
 pub struct Model {
+    #[serde(skip)]
+    pub attempts: crate::preferences::Attempts,
     pub updates: crate::updates::Updates,
     pub role: Role,
     pub name: String,
@@ -78,6 +80,7 @@ impl Model {
             None
         };
         let m = Self {
+            attempts: Default::default(),
             updates: Default::default(),
             role,
             name: wire::name(&name)?,
@@ -101,6 +104,8 @@ impl Model {
     pub fn snapshot(&self) -> String {
         let mut data = serde_json::to_value(self).expect("model is serializable");
         data["trusted"] = serde_json::json!(self.profile.trusted);
+        data["startup"] = serde_json::json!(self.profile.startup);
+        data["protected"] = serde_json::json!(self.profile.pin_verifier.is_some());
         data["seconds"] = serde_json::json!(
             self.until
                 .saturating_duration_since(Instant::now())
@@ -173,7 +178,7 @@ impl Model {
                     self.peers.remove(&id);
                 }
             }
-            (_, Forget { id }) => {
+            (Role::Teacher, Forget { id }) => {
                 ensure!(self.profile.trusted.contains_key(&id), "ПК уже отключён");
                 let mut next = self.profile.clone();
                 next.trusted.remove(&id);

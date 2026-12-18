@@ -1,4 +1,12 @@
 "use strict";
+const caption = document.getElementById("caption");
+caption.onmousedown = (e) => {
+  if (e.button === 0 && !e.target.closest("button"))
+    window.ipc.postMessage(e.detail === 2 ? "win:max" : "win:drag");
+};
+caption.onclick = (e) => {
+  if (e.target.dataset.win) window.ipc.postMessage("win:" + e.target.dataset.win);
+};
 const byId = (id) => document.getElementById(id);
 const root = byId("root"),
   dialog = byId("dialog");
@@ -13,6 +21,8 @@ let state,
   previous = "",
   lastPage = "";
 const glyphs = {
+  settings:
+    "M3 7h3m5 0h10M3 17h10m5 0h3M11 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M18 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
   update: "M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3",
   plus: "M12 5v14M5 12h14",
   close: "M6 6l12 12M18 6L6 18",
@@ -141,9 +151,10 @@ function student(s) {
   }
   return `<section class="board"><div class="between"><h1 class="title"><b>Мой</b> ПК</h1>${status(online)}</div>
     <div class="center">${illustration(online)}<h2>${title}</h2>${body}
-    ${id && !known ? '<button data-action="cancel">Отменить</button>' : ""}</div>
+    ${id && !known ? '<button data-action="cancel">Отменить</button>' : ""}
+    ${known ? '<button data-hide class="dark">Свернуть в трей</button>' : ""}</div>
     <div class="foot"><small>${esc(s.name)} · ID ${short(s.id)}</small>
-      <div class="actions">${!online ? "<button data-manual>Ввести IP</button>" : ""}${known ? `<button data-forget="${id}">Отключиться</button>` : ""}</div></div></section>`;
+      <div class="actions">${!online ? "<button data-manual>Ввести IP</button>" : ""}${known ? "<button data-disconnect>Отключиться</button>" : ""}<button data-exit>Выйти</button></div></div></section>`;
 }
 function updatePanel(s) {
   const u = s.updates;
@@ -164,7 +175,97 @@ function updatePanel(s) {
       ${u.scheduled ? `<button data-job="stop" ${disabled}>Остановить раздачу</button>` : ""}</div></section>`;
   if (dialog.innerHTML !== panel) dialog.innerHTML = panel;
 }
+let welcomeShown = false;
+const pinField = (name, label, required = true) =>
+  `<label class="pinfield">${label}<input type="password" name="${name}" maxlength="10" inputmode="numeric" pattern="[0-9]{6,10}" ${required ? "required" : ""} autocomplete="off" title="От 6 до 10 цифр" placeholder="6–10 цифр"></label>`;
+function preferences(mode = "save") {
+  const teacher = state.role === "teacher";
+  const first = state.startup === null;
+  const settings = mode === "save";
+  const locked = state.protected && (!settings || teacher || !first);
+  const title = settings
+    ? first
+      ? "Первый запуск"
+      : "Настройки"
+    : mode === "disconnect"
+      ? "Удалить привязку?"
+      : "Выйти из программы?";
+  const prompt = !settings
+    ? mode === "disconnect"
+      ? "Для повторного подключения нужно будет снова сверить код."
+      : "Связь с педагогом прервётся до следующего запуска."
+    : teacher
+      ? "Задай один PIN для класса. Он понадобится для выхода и смены настроек на учебных ПК."
+      : "Крестик сворачивает окно в трей. Открыть его можно через значок рядом с часами.";
+  const startup = settings
+    ? `<label class="startup"><input name="startup" type="checkbox" ${state.startup !== false ? "checked" : ""}><span>Запускать при входе в Windows<small>${teacher ? "Открывать окно педагога" : "Показывать только значок в трее"}</small></span></label>`
+    : "";
+  const current = locked ? pinField("current", teacher ? "Текущий PIN" : "PIN педагога") : "";
+  const change =
+    settings && teacher
+      ? pinField("new_pin", locked ? "Новый PIN · если хочешь сменить" : "PIN педагога", !locked) +
+        pinField("repeat", "Повтори новый PIN", !locked)
+      : "";
+  const extra =
+    settings && !teacher
+      ? `<p class="pin-status">${icon("lock", 16)}${state.protected ? "Для выхода нужен PIN педагога" : "PIN появится после подключения к педагогу с версией 0.3.0 или новее."}</p>`
+      : "";
+  const label = settings ? "Сохранить" : mode === "disconnect" ? "Отключиться" : "Выйти";
+  dialog.className = "preferences";
+  dialog.innerHTML = `<form data-mode="${mode}" autocomplete="off">
+    <h2>${title}</h2><p>${prompt}</p>${startup}${current}${change}${extra}
+    <p id="prefError" role="alert"></p>
+    <div class="actions">${!first || !settings ? '<button type="button" class="light" data-dismiss>Отмена</button>' : ""}
+    <button type="submit" class="${settings ? "dark" : "danger"}">${label}</button></div></form>`;
+  if (!dialog.open) dialog.showModal();
+  dialog.querySelector("input[type=password]")?.focus();
+}
+function submitPreferences(form) {
+  const operation = form.dataset.mode;
+  const fields = form.elements;
+  const data = { operation, current: fields.current?.value || "" };
+  if (operation === "save") {
+    data.startup = fields.startup.checked;
+    data.new_pin = fields.new_pin?.value || "";
+    if (data.new_pin !== (fields.repeat?.value || "")) {
+      byId("prefError").textContent = "Коды не совпадают";
+      return;
+    }
+  }
+  if (operation === "disconnect") data.id = state.selected;
+  if (window.ipc) {
+    form.querySelector("button[type=submit]").disabled = true;
+    window.ipc.postMessage("prefs:" + JSON.stringify(data));
+  }
+}
+window.clearPrivateFields = () =>
+  dialog.querySelectorAll("input[type=password]").forEach((x) => (x.value = ""));
+window.preferenceResult = (error) => {
+  const field = byId("prefError");
+  if (!field) return;
+  if (!error) {
+    dialog.close();
+    window.clearPrivateFields();
+    return;
+  }
+  field.textContent = error;
+  dialog.querySelector("button[type=submit]").disabled = false;
+  const current = dialog.querySelector("input[name=current]");
+  if (current) {
+    current.value = "";
+    current.focus();
+  }
+};
+window.menuAction = (action) => preferences(action === "preferences" ? "save" : action);
+dialog.addEventListener("close", () => {
+  window.clearPrivateFields();
+  dialog.className = "";
+});
+dialog.addEventListener("cancel", (e) => {
+  if (state.startup === null && dialog.querySelector("[data-mode=save]")) e.preventDefault();
+});
 function paint(s, force = false) {
+  caption.firstChild.textContent = s.role === "teacher" ? "Дирижёр  ·  Педагог" : "Дирижёр  ·  Ученик";
   state = s;
   const page = JSON.stringify({ ...s, seconds: !!s.seconds });
   if (!force && page === lastPage) {
@@ -178,6 +279,7 @@ function paint(s, force = false) {
   const markup = `<header><div class="brand">${brand}Дирижёр<span class="badge">${isTeacher ? "Педагог" : "Ученик"}</span></div>
     <div class="row"><small class="version">v${esc(s.version)}</small>
     ${isTeacher ? `<button class="update-button ${s.updates.can_install ? "available" : ""}" data-updates aria-label="Обновления">${icon("update", 18)}<span>${s.updates.can_install ? "Доступна " + esc(s.updates.available) : "Обновления"}</span></button>` : ""}
+    <button class="round" data-settings title="Настройки" aria-label="Настройки">${icon("settings", 22)}</button>
     <button class="round" data-help title="Помощь" aria-label="Помощь">${icon("help", 22)}</button></div></header>
     ${[s.error, s.notice, !isTeacher && s.updates.info]
       .filter(Boolean)
@@ -187,6 +289,10 @@ function paint(s, force = false) {
   if (previous !== markup) {
     root.innerHTML = markup;
     previous = markup;
+  }
+  if (s.startup === null && !welcomeShown) {
+    welcomeShown = true;
+    preferences();
   }
 }
 function modal(title, content, button = "", extra = "") {
@@ -198,6 +304,10 @@ document.addEventListener("click", (event) => {
   const b = event.target.closest("button");
   if (!b) return;
   const d = b.dataset;
+  if ("settings" in d) preferences();
+  if ("disconnect" in d) preferences("disconnect");
+  if ("exit" in d) preferences("exit");
+  if ("hide" in d) window.ipc.postMessage("tray:hide");
   if ("updates" in d) {
     dialog.classList.add("updates");
     updatePanel(state);
@@ -239,6 +349,10 @@ document.addEventListener("click", (event) => {
 });
 dialog.addEventListener("submit", (e) => {
   e.preventDefault();
+  if (e.target.dataset.mode) {
+    submitPreferences(e.target);
+    return;
+  }
   const id = e.submitter?.dataset.confirm;
   if (id) send("forget", { id });
   else if (e.target.elements.ip) send("address", { ip: e.target.elements.ip.value.trim() });
