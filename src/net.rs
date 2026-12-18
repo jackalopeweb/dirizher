@@ -1,5 +1,6 @@
 use crate::Role;
 use crate::model::{Peer, Shared};
+use crate::updates;
 use crate::wire::{self, Channel, Message};
 use anyhow::{Context, Result, ensure};
 use if_addrs::{IfAddr, get_if_addrs};
@@ -64,6 +65,8 @@ fn interfaces() -> (Vec<Ipv4Addr>, Vec<Ipv4Addr>) {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Offer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    upgrade: Option<u8>,
     echo: String,
     id: String,
     name: String,
@@ -106,6 +109,7 @@ fn advertise(shared: Shared, socket: UdpSocket) {
         }
         let s = shared.lock().unwrap();
         let offer = Offer {
+            upgrade: buf[MAGIC.len()..n].starts_with(b"DZR2").then_some(2),
             echo: hex::encode(&buf[MAGIC.len()..n]),
             id: s.id.clone(),
             name: s.name.clone(),
@@ -138,8 +142,16 @@ fn listen(shared: Shared, tcp: TcpListener) {
 fn serve(shared: &Shared, socket: TcpStream, ip: Ipv4Addr) -> Result<()> {
     let profile = shared.lock().unwrap().profile.clone();
     let mut ch = Channel::connect(socket, &profile, None)?;
-    let Message::Hello { name, enrolled } = ch.recv()? else {
-        return Ok(());
+    let (name, enrolled, version) = match ch.recv()? {
+        Message::Hello { name, enrolled } => (name, enrolled, None),
+        Message::HelloV2 {
+            name,
+            enrolled,
+            version,
+        } if version.len() <= 32 && semver::Version::parse(&version).is_ok() => {
+            (name, enrolled, Some(version))
+        }
+        _ => return Ok(()),
     };
     let name = wire::name(&name)?;
     let id = ch.peer.clone();
@@ -155,6 +167,9 @@ fn serve(shared: &Shared, socket: TcpStream, ip: Ipv4Addr) -> Result<()> {
         s.serial += 1;
         let session = s.serial;
         let peer = Peer {
+            v2: version.is_some(),
+            version,
+            transfer: String::new(),
             id: id.clone(),
             ip,
             name,
@@ -182,6 +197,7 @@ fn teacher_session(
     teacher: String,
 ) -> Result<()> {
     let mut accepted = false;
+    let mut attempted = std::sync::Weak::new();
     loop {
         let decision = {
             let s = shared.lock().unwrap();
@@ -203,6 +219,48 @@ fn teacher_session(
                 _ => Message::Refused,
             }
         };
+        if matches!(decision, Message::Pong) {
+            let package = {
+                let mut s = shared.lock().unwrap();
+                let class = s.updates.class.clone();
+                let peer = s.peers.get_mut(id).filter(|p| p.session == session);
+                match (class, peer) {
+                    (Some(p), Some(peer))
+                        if peer
+                            .version
+                            .as_deref()
+                            .is_some_and(|v| updates::older(v, &p.signed.release.version))
+                            && !std::sync::Weak::ptr_eq(&attempted, &Arc::downgrade(&p)) =>
+                    {
+                        peer.transfer = "Обновление…".into();
+                        Some(p)
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(p) = package {
+                attempted = Arc::downgrade(&p);
+                ch.send(&Message::Update {
+                    manifest: p.signed.clone(),
+                })?;
+                let mut answer = ch.recv()?;
+                if matches!(answer, Message::Ready) {
+                    ch.send_package(&p.zip)?;
+                    // Success is confirmed by reconnecting with the new version.
+                    answer = ch.recv()?;
+                }
+                ensure!(matches!(answer, Message::Failed), "Ожидался перезапуск");
+                if let Some(peer) = shared
+                    .lock()
+                    .unwrap()
+                    .peers
+                    .get_mut(id)
+                    .filter(|p| p.session == session)
+                {
+                    peer.transfer = "Ошибка установки".into();
+                }
+            }
+        }
         ch.send(&decision)?;
         if matches!(decision, Message::Refused) {
             return Ok(());
@@ -239,6 +297,8 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
     }
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| anyhow::anyhow!("Нет источника случайных чисел"))?;
+    // Older teachers echo the full nonce without advertising update support.
+    nonce[..4].copy_from_slice(b"DZR2");
     let query = [MAGIC, &nonce].concat();
     let mut sent = false;
     for ip in destinations {
@@ -266,6 +326,9 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
                 let ip = *addr.ip();
                 if !seen.iter().any(|p: &Peer| p.ip == ip && p.id == offer.id) {
                     seen.push(Peer {
+                        version: None,
+                        transfer: String::new(),
+                        v2: offer.upgrade == Some(2),
                         id: offer.id,
                         name,
                         ip,
@@ -314,6 +377,7 @@ fn student_loop(shared: Shared, net: Network) {
                         }
                         let result = student_session(&shared, peer, &net);
                         let mut s = shared.lock().unwrap();
+                        s.updates.info.clear();
                         s.peers.remove(&id);
                         if let Err(e) = &result {
                             s.error = if e.is::<std::io::Error>() {
@@ -350,9 +414,49 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
     };
     let mut ch = Channel::connect(socket, &profile, Some(&peer.id))?;
     let mut enrolled = profile.trusted.contains_key(&peer.id);
-    ch.send(&Message::Hello { name, enrolled })?;
+    if peer.v2 {
+        ch.send(&Message::HelloV2 {
+            name,
+            enrolled,
+            version: updates::CURRENT.into(),
+        })?;
+    } else {
+        ch.send(&Message::Hello { name, enrolled })?;
+    }
     loop {
         let response = ch.recv()?;
+        if let Message::Update { manifest } = response {
+            ensure!(
+                peer.online && enrolled && peer.v2,
+                "Обновление без привязки"
+            );
+            let trusted = || {
+                let s = shared.lock().unwrap();
+                s.selected.as_ref() == Some(&peer.id) && s.profile.trusted.contains_key(&peer.id)
+            };
+            ensure!(trusted(), "Педагог отключён");
+            if let Err(e) = updates::require_upgrade(&manifest) {
+                shared.lock().unwrap().notice = format!("Пакет отклонён. {e}");
+                ch.send(&Message::Failed)?;
+                continue;
+            }
+            shared.lock().unwrap().updates.info =
+                format!("Получаю версию {} от педагога…", manifest.release.version);
+            ch.send(&Message::Ready)?;
+            let zip = ch.recv_package(manifest.release.student.size)?;
+            ensure!(trusted(), "Педагог отключён");
+            let package = updates::Package {
+                signed: manifest,
+                zip,
+            };
+            if let Err(e) = updates::install(&package, Role::Student) {
+                let mut s = shared.lock().unwrap();
+                s.updates.info.clear();
+                s.notice = format!("Не удалось установить обновление. {e}");
+            }
+            ch.send(&Message::Failed)?;
+            continue;
+        }
         let interval = {
             let mut s = shared.lock().unwrap();
             if s.selected.as_ref() != Some(&peer.id) {

@@ -13,6 +13,7 @@ let state,
   previous = "",
   lastPage = "";
 const glyphs = {
+  update: "M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3",
   plus: "M12 5v14M5 12h14",
   close: "M6 6l12 12M18 6L6 18",
   arrow: "M4 12h16M14 6l6 6-6 6",
@@ -98,7 +99,9 @@ function teacher(s) {
         (p) => `<article class="card ${p.online ? "online" : ""}">
       <div class="between"><span class="circle">${icon("pc", 23)}</span>${status(p.online)}
       <button class="round" title="Удалить привязку" aria-label="Удалить привязку" data-forget="${p.id}">${icon("unlink", 16)}</button></div>
-      <h3>${esc(p.name)}</h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p></article>`,
+      <h3>${esc(p.name)}</h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p>
+      <small>${p.online ? (p.version ? "v" + esc(p.version) : "v0.1 · Обнови вручную") : s.updates.scheduled ? "Проверю версию при подключении" : ""}</small>
+      ${p.transfer ? `<p class="transfer">${esc(p.transfer)}</p>` : ""}</article>`,
       )
       .join("")}</div>`;
   } else if (!pending.length) {
@@ -142,6 +145,25 @@ function student(s) {
     <div class="foot"><small>${esc(s.name)} · ID ${short(s.id)}</small>
       <div class="actions">${!online ? "<button data-manual>Ввести IP</button>" : ""}${known ? `<button data-forget="${id}">Отключиться</button>` : ""}</div></div></section>`;
 }
+function updatePanel(s) {
+  const u = s.updates;
+  const disabled = u.busy ? "disabled" : "";
+  const online = Object.values(s.peers).filter((p) => p.online);
+  const legacy = online.filter((p) => !p.version).length;
+  const ready = online.filter((p) => p.version === u.scheduled).length;
+  const panel = `<div class="between"><h2>Обновления</h2><button class="round" data-dismiss aria-label="Закрыть">${icon("close")}</button></div>
+    <section class="update-box"><div class="between"><h3>Педагог</h3><b>v${esc(s.version)}</b></div>
+      <p role="status">${esc(u.info)}</p>
+      <div class="row"><button data-job="check" ${disabled}>Проверить обновления</button>
+      ${u.can_install ? `<button class="dark" data-job="teacher" ${disabled}>Обновить до ${esc(u.available)}</button>` : ""}</div></section>
+    <section class="update-box class-box"><div class="between"><h3>Ученики</h3><span class="status">В сети · ${online.length}</span></div>
+      ${u.scheduled ? `<p>Раздаётся v${esc(u.scheduled)}. Эту версию используют ${ready} из ${online.length} ПК в сети.</p>` : ""}
+      <p>Программа ученика перезапустится после установки. Отсутствующие ПК получат пакет при подключении.</p>
+      ${legacy ? `<p>На ${legacy} ПК стоит v0.1.0. Их нужно обновить вручную.</p>` : ""}
+      <div class="row"><button data-job="class" class="dark" ${u.available ? disabled : "disabled"}>Обновить класс${u.available ? " · " + esc(u.available) : ""}</button>
+      ${u.scheduled ? `<button data-job="stop" ${disabled}>Остановить раздачу</button>` : ""}</div></section>`;
+  if (dialog.innerHTML !== panel) dialog.innerHTML = panel;
+}
 function paint(s, force = false) {
   state = s;
   const page = JSON.stringify({ ...s, seconds: !!s.seconds });
@@ -151,10 +173,13 @@ function paint(s, force = false) {
   }
   lastPage = page;
   const isTeacher = s.role === "teacher";
+  if (dialog.open && dialog.classList.contains("updates")) updatePanel(s);
   root.className = s.role;
   const markup = `<header><div class="brand">${brand}Дирижёр<span class="badge">${isTeacher ? "Педагог" : "Ученик"}</span></div>
-    <div class="row"><small class="version">v${esc(s.version)}</small><button class="round" data-help title="Помощь" aria-label="Помощь">${icon("help", 22)}</button></div></header>
-    ${[s.error, s.notice]
+    <div class="row"><small class="version">v${esc(s.version)}</small>
+    ${isTeacher ? `<button class="update-button ${s.updates.can_install ? "available" : ""}" data-updates aria-label="Обновления">${icon("update", 18)}<span>${s.updates.can_install ? "Доступна " + esc(s.updates.available) : "Обновления"}</span></button>` : ""}
+    <button class="round" data-help title="Помощь" aria-label="Помощь">${icon("help", 22)}</button></div></header>
+    ${[s.error, s.notice, !isTeacher && s.updates.info]
       .filter(Boolean)
       .map((e) => `<div role="alert" class="alert">${esc(e)}</div>`)
       .join("")}
@@ -165,6 +190,7 @@ function paint(s, force = false) {
   }
 }
 function modal(title, content, button = "", extra = "") {
+  dialog.classList.remove("updates");
   dialog.innerHTML = `<form method="dialog"><h2>${title}</h2>${content}<div class="actions"><button value="close" type="button" class="light" data-dismiss>${button ? "Отмена" : "Понятно"}</button>${button ? `<button type="submit" ${extra}>${button}</button>` : ""}</div></form>`;
   dialog.showModal();
 }
@@ -172,6 +198,12 @@ document.addEventListener("click", (event) => {
   const b = event.target.closest("button");
   if (!b) return;
   const d = b.dataset;
+  if ("updates" in d) {
+    dialog.classList.add("updates");
+    updatePanel(state);
+    dialog.showModal();
+  }
+  if (d.job) window.ipc.postMessage("updates:" + d.job);
   if ("dismiss" in d) dialog.close();
   if (d.action) send(d.action);
   if (d.filter) {

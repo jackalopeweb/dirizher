@@ -1,6 +1,6 @@
 [package]
 name = "dirizher"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 default-run = "teacher"
@@ -13,6 +13,10 @@ path = "src/bin/teacher.rs"
 name = "student"
 path = "src/bin/student.rs"
 
+[[bin]]
+name = "publisher"
+path = "tools/publisher.rs"
+
 [dependencies]
 anyhow = "1"
 hex = "0.4"
@@ -21,6 +25,12 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 snow = "0.10"
 getrandom = "0.3"
+ed25519-dalek = "3"
+sha2 = "0.11"
+semver = "1"
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 wry = { version = "0.58", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Security"] }

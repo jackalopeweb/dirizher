@@ -1,8 +1,11 @@
+mod dpapi;
 mod model;
 mod net;
+mod spec;
 mod store;
 #[cfg(test)]
 mod tests;
+mod updates;
 mod wire;
 
 use anyhow::{Context, Result};
@@ -46,6 +49,10 @@ pub fn launch(role: Role) {
 }
 
 fn run(role: Role) -> Result<()> {
+    let updated = std::env::args_os().nth(1).is_some_and(|s| s == "--updated");
+    if updated {
+        std::thread::sleep(std::time::Duration::from_millis(650));
+    }
     let (subdir, title, w, h) = match role {
         Role::Teacher => ("teacher", "Дирижёр · Педагог", 1030., 700.),
         Role::Student => ("student", "Дирижёр · Ученик", 560., 660.),
@@ -55,10 +62,20 @@ fn run(role: Role) -> Result<()> {
         .join(subdir);
     std::fs::create_dir_all(&dir)?;
     let guard = std::fs::File::create(dir.join("app.lock"))?;
-    guard.try_lock().context("Это приложение уже открыто")?;
+    let mut retries = if updated { 40 } else { 0 };
+    while let Err(e) = guard.try_lock() {
+        if retries == 0 {
+            return Err(e).context("Это приложение уже открыто");
+        }
+        retries -= 1;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into());
     let shared = Model::new(dir.clone(), role, name)?;
     net::start(shared.clone(), net::Network::default())?;
+    if role == Role::Teacher {
+        updates::request(&shared, updates::Job::Startup);
+    }
 
     let events = EventLoopBuilder::<String>::with_user_event().build();
     let window = WindowBuilder::new()
@@ -100,6 +117,13 @@ fn run(role: Role) -> Result<()> {
                 ..
             } => *control = ControlFlow::Exit,
             Event::UserEvent(input) => {
+                match input.as_str() {
+                    "updates:check" => updates::request(&shared, updates::Job::Check),
+                    "updates:teacher" => updates::request(&shared, updates::Job::Teacher),
+                    "updates:class" => updates::request(&shared, updates::Job::Class),
+                    "updates:stop" => updates::request(&shared, updates::Job::Stop),
+                    _ => {}
+                }
                 let mut m = shared.lock().unwrap();
                 if input == "ready" {
                     last.clear();

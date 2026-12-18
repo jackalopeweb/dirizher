@@ -17,6 +17,10 @@ pub struct Peer {
     pub online: bool,
     pub code: Option<String>,
     pub session: u64,
+    pub version: Option<String>,
+    pub transfer: String,
+    #[serde(skip)]
+    pub v2: bool,
     #[serde(skip)]
     pub seen: Instant,
 }
@@ -45,6 +49,7 @@ pub enum Action {
 
 #[derive(Serialize)]
 pub struct Model {
+    pub updates: crate::updates::Updates,
     pub role: Role,
     pub name: String,
     pub id: String,
@@ -73,6 +78,7 @@ impl Model {
             None
         };
         let m = Self {
+            updates: Default::default(),
             role,
             name: wire::name(&name)?,
             id: hex::encode(profile.public),

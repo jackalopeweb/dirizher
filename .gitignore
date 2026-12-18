@@ -7,6 +7,10 @@
 *.pdb
 *.zip
 *.key
+*.dpapi
+*.dirizher-new
+*.dirizher-old
+profile-v1.dat
 .env
 *.local
 *.log

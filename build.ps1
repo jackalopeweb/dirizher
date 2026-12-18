@@ -1,4 +1,4 @@
-param([switch]$Check)
+param([switch]$Check, [switch]$Sign)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
@@ -80,6 +80,11 @@ $hashes = foreach ($role in @('teacher','student')) {
     $dest = Join-Path $out $archive
     Compress-Archive -LiteralPath $files -DestinationPath $dest -Force
     "$((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant())  $archive"
+}
+if ($Sign) {
+    & "$release\publisher.exe" sign
+    if ($LASTEXITCODE -ne 0) { throw 'Signing failed' }
+    $hashes += "$((Get-FileHash -LiteralPath "$out\dirizher-update-v1.json" -Algorithm SHA256).Hash.ToLowerInvariant())  dirizher-update-v1.json"
 }
 $hashes | Set-Content -LiteralPath "$out\SHA256SUMS.txt" -Encoding ASCII
 Write-Output $hashes

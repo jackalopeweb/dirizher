@@ -1,3 +1,53 @@
+.update-button {
+  background: var(--paper);
+}
+.update-button.available {
+  background: var(--yellow);
+}
+.transfer {
+  font-weight: 600;
+  color: #4a4689;
+}
+dialog.updates {
+  width: min(550px, 94vw);
+  padding: 22px;
+}
+.updates h2 {
+  margin-bottom: 0;
+}
+.update-box {
+  background: var(--violet);
+  border-radius: 22px;
+  padding: 20px;
+  margin-top: 12px;
+}
+.update-box.class-box {
+  background: var(--paper);
+}
+.update-box .row {
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.update-box .row button {
+  min-height: 40px;
+  padding: 0 15px;
+}
+button:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+@media (max-width: 640px) {
+  .update-button span {
+    display: none;
+  }
+  .update-button {
+    width: 42px;
+    padding: 0;
+  }
+  header .row {
+    gap: 5px;
+  }
+}
 :root {
   font:
     15px "Segoe UI Variable Text",

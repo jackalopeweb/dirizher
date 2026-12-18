@@ -34,9 +34,24 @@ pub fn name(text: &str) -> Result<String> {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Message {
-    Hello { name: String, enrolled: bool },
+    Hello {
+        name: String,
+        enrolled: bool,
+    },
+    HelloV2 {
+        name: String,
+        enrolled: bool,
+        version: String,
+    },
+    Update {
+        manifest: crate::spec::Signed,
+    },
+    Ready,
+    Failed,
     Waiting,
-    Accepted { name: String },
+    Accepted {
+        name: String,
+    },
     Refused,
     Ping,
     Pong,
@@ -67,6 +82,30 @@ pub struct Channel {
 }
 
 impl Channel {
+    pub fn send_package(&mut self, bytes: &[u8]) -> Result<()> {
+        let mut frame = vec![0; 32768 + 16];
+        for chunk in bytes.chunks(32768) {
+            let n = self.transport.write_message(chunk, &mut frame)?;
+            write_frame(&mut self.socket, &frame[..n])?;
+        }
+        Ok(())
+    }
+    pub fn recv_package(&mut self, size: usize) -> Result<Vec<u8>> {
+        ensure!(size <= crate::spec::LIMIT, "Пакет превышает лимит");
+        let mut result = Vec::with_capacity(size);
+        let mut plain = vec![0; 32768];
+        let mut frame = vec![0; 32768 + 16];
+        while result.len() < size {
+            let n = read_frame(&mut self.socket, &mut frame)?;
+            let count = self.transport.read_message(&frame[..n], &mut plain)?;
+            ensure!(
+                count == (size - result.len()).min(32768),
+                "Повреждён фрагмент обновления"
+            );
+            result.extend_from_slice(&plain[..count]);
+        }
+        Ok(result)
+    }
     pub fn connect(socket: TcpStream, profile: &Profile, teacher: Option<&str>) -> Result<Self> {
         socket.set_nodelay(true)?;
         socket.set_read_timeout(Some(Duration::from_secs(6)))?;
