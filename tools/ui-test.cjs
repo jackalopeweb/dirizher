@@ -1,0 +1,121 @@
+// End-to-end test of the two packaged apps using temporary WebView2 profiles.
+const { chromium } = require("playwright-core");
+const path = require("node:path");
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const wait = (n) => new Promise((r) => setTimeout(r, n));
+const output = path.resolve(__dirname, "..", "test-output");
+fs.mkdirSync(output, { recursive: true });
+const profile = fs.mkdtempSync(path.join(output, "run-"));
+const sessions = [];
+const dist = process.argv[2] || path.resolve(__dirname, "..", "dist");
+async function start(role, port) {
+  const file = path.resolve(dist, role, role + ".exe");
+  const proc = spawn(file, [], {
+    windowsHide: true,
+    env: {
+      ...process.env,
+      LOCALAPPDATA: profile,
+      COMPUTERNAME: role === "teacher" ? "TEACHER-01" : "STUDENT-08",
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
+        "--remote-debugging-port=" + port + " --remote-debugging-address=127.0.0.1",
+    },
+  });
+  sessions.push(proc);
+  let browser;
+  for (let i = 0; i < 80; i++) {
+    await wait(180);
+    if (proc.exitCode !== null) throw Error("process exit " + proc.exitCode);
+    try {
+      const resp = await fetch("http://127.0.0.1:" + port + "/json/list");
+      if ((await resp.json()).length) {
+        browser = await chromium.connectOverCDP("http://127.0.0.1:" + port);
+        break;
+      }
+    } catch {}
+  }
+  if (!browser) throw Error("Could not connect to test window " + role);
+  let page = browser.contexts()[0].pages()[0];
+  page.setDefaultTimeout(7500);
+  page.on("pageerror", (e) => console.log("JS error", e.message));
+  await page.waitForSelector("header").catch(async (e) => {
+    console.log("Page", page.url().slice(0, 40), (await page.content()).slice(0, 400));
+    throw e;
+  });
+  console.log("Opened", role);
+  return { page, proc };
+}
+async function shot(page, name) {
+  await page.screenshot({ path: path.join(profile, name + ".png") });
+}
+(async () => {
+  console.log("Test output:", profile);
+  let ts = await start("teacher", 19651);
+  let t = ts.page;
+  await shot(t, "teacher");
+  let ss = await start("student", 19652);
+  const s = ss.page;
+  await shot(s, "student");
+  await t.click("[data-help]");
+  await t.locator("dialog[open]").waitFor();
+  await t.click("[data-dismiss]");
+  await t.click('[data-action="open"]');
+  try {
+    if (process.env.TEST_MANUAL_IP) throw Error("manual mode");
+    await s.waitForSelector("[data-select]", { timeout: 4200 });
+    console.log("found via UDP broadcast");
+  } catch {
+    console.log("fallback to manual loopback");
+    await s.click("[data-manual]");
+    await s.fill("input", "127.0.0.1");
+    await s.click("#dialog [type=submit]");
+  }
+  await s.click("[data-select]");
+  let a = await t.locator(".code").innerText();
+  let b = await s.locator(".code").innerText();
+  if (a !== b) throw Error("code mismatch");
+  await shot(t, "teacher-request");
+  await shot(s, "student-code");
+  await t.click("[data-reject]");
+  await s.getByText(/Заявка отклонена/).waitFor();
+  await s.click("[data-select]");
+  a = await t.locator(".code").innerText();
+  b = await s.locator(".code").innerText();
+  if (a !== b) throw Error("retry code mismatch");
+  await t.click("[data-approve]");
+  await s.getByText("Подключено", { exact: true }).waitFor();
+  await t.waitForSelector(".online");
+  await t.click('[data-action="close"]');
+  await t.waitForSelector('[data-action="open"]');
+  console.log("both applications connected");
+  await shot(t, "teacher-online");
+  await shot(s, "student-online");
+  await t.click("[data-filter=off]");
+  await t.getByText("Все компьютеры в сети").waitFor();
+  await t.click("nav [data-filter=all]");
+  ts.proc.kill();
+  await s.getByText("Восстанавливаю связь").waitFor({ timeout: 13500 });
+  console.log("student noticed offline");
+  await wait(600);
+  ts = await start("teacher", 19653);
+  t = ts.page;
+  await t.waitForSelector(".online", { timeout: 15000 });
+  await s.getByText("Подключено", { exact: true }).waitFor();
+  console.log("automatic reconnect PASS");
+  await t.click("[data-forget]");
+  await t.click("[data-confirm]");
+  await t.getByText("Подключи первый компьютер").waitFor();
+  await s.getByText(/удалил привязку/).waitFor({ timeout: 12500 });
+  console.log("revocation PASS");
+})()
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    for (const p of sessions) {
+      if (p.exitCode === null && !p.killed) p.kill();
+    }
+    await wait(250);
+    process.exit(process.exitCode || 0);
+  });

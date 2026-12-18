@@ -1,0 +1,217 @@
+"use strict";
+const byId = (id) => document.getElementById(id);
+const root = byId("root"),
+  dialog = byId("dialog");
+const esc = (s) =>
+  String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+const send = (action, params = {}) => window.ipc.postMessage(JSON.stringify({ action, ...params }));
+let state,
+  filter = "all",
+  previous = "",
+  lastPage = "";
+const glyphs = {
+  plus: "M12 5v14M5 12h14",
+  close: "M6 6l12 12M18 6L6 18",
+  arrow: "M4 12h16M14 6l6 6-6 6",
+  check: "M5 12l5 5L20 6",
+  help: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5M12 17v.2",
+  wifi: "M2 8q10-9 20 0M5.5 12q6.5-6 13 0M9 16q3-3 6 0M12 19h.1",
+  grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  pc: "M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M12 17v4M8 21h8",
+  offline: "M4 4l16 16M2 8l2-1M8 5q8-2 14 3M5.5 12q2-2 3.5-2M14 10q3 .5 4.5 2M9 16q3-3 6 0M12 19h.1",
+  lock: "M7 10V7a5 5 0 1 1 10 0v3M5 10h14v11H5zM12 14v3",
+  unlink:
+    "M9 15l6-6M11 5l2-2a5.65 5.65 0 0 1 8 8l-2 2M13 19l-2 2a5.65 5.65 0 0 1-8-8l2-2M3 3l3 3M18 18l3 3",
+  network: "M9 2h6v6H9zM3 16h6v6H3zM15 16h6v6h-6zM12 8v4M6 16v-4h12v4",
+};
+const icon = (name, size = 20) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${glyphs[name]}"/></svg>`;
+const brand = `<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="15" fill="#22232a"/><path d="M12 29V19M20 35V13M28 31V17M36 28v-8" stroke="#dad8ff" stroke-width="4" stroke-linecap="round"/><circle cx="36" cy="12" r="4" fill="#ffe780"/></svg>`;
+function illustration(connected = false) {
+  return `<svg class="art" viewBox="0 0 320 189" aria-hidden="true">
+    <g fill="none" stroke="#505171" stroke-width="1.6" stroke-dasharray="4 4"><path d="M43 56v36q0 9 10 9h43M276 115V77q0-9-9-9h-47"/></g>
+    <g stroke="#22232a" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+      <g transform="rotate(-12 44 43)"><rect x="14" y="13" width="60" height="60" rx="20" fill="#fff"/><rect x="28" y="29" width="32" height="23" rx="5" fill="#ffe780"/><path d="M44 52v6M37 58h14"/></g>
+      <g transform="rotate(12 275 135)"><rect x="246" y="105" width="60" height="60" rx="20" fill="#ffe780"/><rect x="260" y="121" width="32" height="23" rx="5" fill="#fff"/><path d="M276 144v6M269 150h14"/></g>
+      <circle cx="43" cy="101" r="5" fill="#ff956e"/><circle cx="276" cy="68" r="5" fill="#fff"/>
+      <path d="M147 139l-5 23h36l-5-23z" fill="#fff"/><rect x="124" y="162" width="72" height="9" rx="4.5" fill="#fff"/>
+      <rect x="86" y="42" width="148" height="103" rx="18" fill="#1f2027"/>
+      <rect x="95" y="50" width="130" height="77" rx="11" fill="${connected ? "#b8f1d3" : "#fff"}"/>
+      <path d="M141 83v5M179 83v5" stroke-width="6"/><path d="M150 98q10 12 20 0" fill="none" stroke-width="3.5"/>
+      <circle cx="160" cy="136" r="3" fill="#fff" stroke="none"/>
+      <circle cx="226" cy="43" r="25" fill="${connected ? "#a1f2c8" : "#ffe780"}"/>
+      <g class="wave" fill="none" stroke-width="3">${connected ? '<path d="M215 44l7 7 15-16"/>' : '<path d="M213 39q13-12 26 0M218 45q8-7 16 0M225 51h2"/>'}</g>
+      <path d="M96 16v15M89 23h14M55 139v15M48 146h14" fill="none"/>
+    </g></svg>`;
+}
+function short(id) {
+  return `${id.slice(0, 4)} ${id.slice(4, 8)}`.toUpperCase();
+}
+function code(n) {
+  return `${esc(n.slice(0, 3))} ${esc(n.slice(3))}`;
+}
+function clock(seconds) {
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+function status(online) {
+  return `<span class="status"><i class="dot ${online ? "on" : ""}"></i>${online ? "В сети" : "Не в сети"}</span>`;
+}
+function info(s) {
+  return `<small>Этот компьютер</small><h3>${esc(s.name)}</h3>
+      <p class="id">ID ${short(s.id)}</p><p>${s.addresses.map(esc).join("<br>") || "Нет подключения к сети"}</p>`;
+}
+function teacher(s) {
+  const peers = Object.values(s.peers);
+  const known = Object.entries(s.trusted).map(([id, name]) => ({ id, name, ...s.peers[id] }));
+  const pending = peers.filter((p) => p.code && s.seconds);
+  const count = known.filter((p) => p.online).length;
+  const items = known.filter((p) => filter === "all" || (filter === "on" ? p.online : !p.online));
+  const filters = [
+    ["all", "grid", "Все ПК", known.length],
+    ["on", "wifi", "В сети", count],
+    ["off", "offline", "Не в сети", known.length - count],
+  ];
+  const side = `<aside class="side">
+    <div class="count"><h3>В сети</h3><span class="circle">${icon("wifi", 23)}</span><div class="number">${count}<span> / ${known.length}</span></div></div>
+    <nav class="filters">${filters.map(([id, g, label, n]) => `<button data-filter="${id}" class="${filter === id ? "current" : ""}" aria-pressed="${filter === id}">${icon(g, 18)}${label}<b>${n}</b></button>`).join("")}</nav>
+    <div class="details">${info(s)}</div></aside>`;
+  const timer = s.seconds
+    ? `<div class="ticker"><div><b>Приём заявок · <span id="time">${clock(s.seconds)}</span></b><small>На ПК ученика выбери ID ${short(s.id)}</small></div><button data-action="close">Завершить</button></div>`
+    : "";
+  const requests = pending.length
+    ? `<div class="requests">${pending
+        .map(
+          (p) => `<article class="request">
+    <div><h3>${esc(p.name)}</h3><p>Сверь код на обоих ПК</p></div><b class="code">${code(p.code)}</b>
+    <div class="actions"><button data-reject="${p.id}" data-session="${p.session}" class="round" aria-label="Отклонить">${icon("close")}</button><button class="dark" data-approve="${p.id}" data-session="${p.session}">${icon("check")}Совпадает</button></div>
+    </article>`,
+        )
+        .join("")}</div>`
+    : "";
+  let content = "";
+  if (items.length) {
+    content = `<div class="cards">${items
+      .map(
+        (p) => `<article class="card ${p.online ? "online" : ""}">
+      <div class="between"><span class="circle">${icon("pc", 23)}</span>${status(p.online)}
+      <button class="round" title="Удалить привязку" aria-label="Удалить привязку" data-forget="${p.id}">${icon("unlink", 16)}</button></div>
+      <h3>${esc(p.name)}</h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p></article>`,
+      )
+      .join("")}</div>`;
+  } else if (!pending.length) {
+    if (known.length)
+      content = `<div class="center">${illustration()}<h2>${filter === "on" ? "Никто не в сети" : "Все компьютеры в сети"}</h2><button data-filter="all">Показать все ПК</button></div>`;
+    else
+      content = `<div class="center">${illustration()}<h2>${s.seconds ? "Жду подключения" : "Подключи первый компьютер"}</h2>
+      <p>${s.seconds ? "Запусти «Ученик» на втором ПК и выбери этот компьютер из списка." : "Оба компьютера должны быть в одной локальной сети."}</p>
+      ${s.seconds ? "<button data-help>Как подключиться</button>" : `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>`}</div>`;
+  }
+  return `<div class="top">${side}<section class="board"><div class="between"><h1 class="title"><b>Мой</b> класс</h1>
+    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div>${timer}${requests}${content}</section></div>`;
+}
+function student(s) {
+  const id = s.selected;
+  const peer = s.peers[id];
+  const known = id && s.trusted[id];
+  const online = !!peer?.online;
+  const offers = Object.values(s.peers);
+  let title = "",
+    body = "";
+  if (online) {
+    title = "Подключено";
+    body = `<p>Педагог · ${esc(peer.name)}<br>${esc(peer.ip)}</p><span class="status">${icon("lock", 15)}Связь зашифрована</span>`;
+  } else if (peer?.code) {
+    title = "Проверь код";
+    body = `<div class="code">${code(peer.code)}</div><p>Если цифры совпадают, подтверди подключение на компьютере педагога.</p>`;
+  } else if (id) {
+    title = known ? "Восстанавливаю связь" : "Подключаюсь";
+    body = `<p>${esc(known || peer?.name)} · ID ${short(id)}</p><p>Повторю поиск автоматически.</p>`;
+  } else if (offers.length) {
+    title = "Выбери педагога";
+    body = `<p>Сверь ID с окном «Мой класс».</p><div class="offers">${offers.map((p) => `<div class="offer"><span class="circle">${icon("pc")}</span><div class="who"><h3>${esc(p.name)}</h3><span class="id">ID ${short(p.id)}</span></div><button class="dark" data-select="${p.id}">Подключиться</button></div>`).join("")}</div>`;
+  } else {
+    title = "Ищу педагога";
+    body = "<p>В окне педагога нажми «Добавить ПК». Компьютер появится здесь автоматически.</p>";
+  }
+  return `<section class="board"><div class="between"><h1 class="title"><b>Мой</b> ПК</h1>${status(online)}</div>
+    <div class="center">${illustration(online)}<h2>${title}</h2>${body}
+    ${id && !known ? '<button data-action="cancel">Отменить</button>' : ""}</div>
+    <div class="foot"><small>${esc(s.name)} · ID ${short(s.id)}</small>
+      <div class="actions">${!online ? "<button data-manual>Ввести IP</button>" : ""}${known ? `<button data-forget="${id}">Отключиться</button>` : ""}</div></div></section>`;
+}
+function paint(s, force = false) {
+  state = s;
+  const page = JSON.stringify({ ...s, seconds: !!s.seconds });
+  if (!force && page === lastPage) {
+    if (byId("time")) byId("time").textContent = clock(s.seconds);
+    return;
+  }
+  lastPage = page;
+  const isTeacher = s.role === "teacher";
+  root.className = s.role;
+  const markup = `<header><div class="brand">${brand}Дирижёр<span class="badge">${isTeacher ? "Педагог" : "Ученик"}</span></div>
+    <div class="row"><small class="version">v${esc(s.version)}</small><button class="round" data-help title="Помощь" aria-label="Помощь">${icon("help", 22)}</button></div></header>
+    ${[s.error, s.notice]
+      .filter(Boolean)
+      .map((e) => `<div role="alert" class="alert">${esc(e)}</div>`)
+      .join("")}
+    ${isTeacher ? teacher(s) : student(s)}`;
+  if (previous !== markup) {
+    root.innerHTML = markup;
+    previous = markup;
+  }
+}
+function modal(title, content, button = "", extra = "") {
+  dialog.innerHTML = `<form method="dialog"><h2>${title}</h2>${content}<div class="actions"><button value="close" type="button" class="light" data-dismiss>${button ? "Отмена" : "Понятно"}</button>${button ? `<button type="submit" ${extra}>${button}</button>` : ""}</div></form>`;
+  dialog.showModal();
+}
+document.addEventListener("click", (event) => {
+  const b = event.target.closest("button");
+  if (!b) return;
+  const d = b.dataset;
+  if ("dismiss" in d) dialog.close();
+  if (d.action) send(d.action);
+  if (d.filter) {
+    filter = d.filter;
+    paint(state, true);
+  }
+  if (d.select) send("select", { id: d.select });
+  if (d.approve || d.reject)
+    send("decide", { id: d.approve || d.reject, session: Number(d.session), accept: !!d.approve });
+  if (d.forget) {
+    const who = esc(state.trusted[d.forget]);
+    modal(
+      "Удалить привязку?",
+      `<p>Для нового подключения к «${who}» потребуется снова сверить код.</p>`,
+      "Отключить",
+      `data-confirm="${d.forget}" class="danger"`,
+    );
+  }
+  if ("manual" in d) {
+    modal(
+      "Адрес педагога",
+      `<p>Введи локальный IPv4 с компьютера педагога. Для автоматического поиска оставь поле пустым.</p><input name="ip" aria-label="IPv4" value="${esc(state.manual)}" autocomplete="off" placeholder="192.168.1.10" autofocus maxlength="15">`,
+      "Найти",
+      'class="dark"',
+    );
+  }
+  if ("help" in d) {
+    modal(
+      "Как подключить ПК",
+      `<p>1. На компьютере педагога нажми «Добавить ПК».</p><p>2. В окне ученика выбери педагога по ID. Если поиск не сработал, нажми «Ввести IP».</p><p>3. Сравни шесть цифр. Если они совпадают, нажми «Совпадает» у педагога.</p><p>Для связи нужны одна локальная сеть и доступ через брандмауэр Windows к TCP и UDP 47826.</p><div class="details">${info(state)}</div>`,
+    );
+  }
+});
+dialog.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const id = e.submitter?.dataset.confirm;
+  if (id) send("forget", { id });
+  else if (e.target.elements.ip) send("address", { ip: e.target.elements.ip.value.trim() });
+  dialog.close();
+});
+window.paint = paint;
+window.ipc.postMessage("ready");
+setInterval(() => window.ipc.postMessage("poll"), 400);

@@ -1,0 +1,13 @@
+/target/
+/dist/
+/build/
+/test-output/
+*.exe
+*.dll
+*.pdb
+*.zip
+*.key
+.env
+*.local
+*.log
+node_modules/

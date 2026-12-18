@@ -1,0 +1,185 @@
+use crate::{Role, store::Profile, wire};
+use anyhow::{Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub type Shared = Arc<Mutex<Model>>;
+
+#[derive(Clone, Serialize)]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    pub ip: Ipv4Addr,
+    pub online: bool,
+    pub code: Option<String>,
+    pub session: u64,
+    #[serde(skip)]
+    pub seen: Instant,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Action {
+    Open,
+    Close,
+    Select {
+        id: String,
+    },
+    Cancel,
+    Decide {
+        id: String,
+        session: u64,
+        accept: bool,
+    },
+    Forget {
+        id: String,
+    },
+    Address {
+        ip: String,
+    },
+}
+
+#[derive(Serialize)]
+pub struct Model {
+    pub role: Role,
+    pub name: String,
+    pub id: String,
+    pub addresses: Vec<Ipv4Addr>,
+    pub manual: Option<Ipv4Addr>,
+    pub selected: Option<String>,
+    pub peers: BTreeMap<String, Peer>,
+    pub error: String,
+    pub notice: String,
+    #[serde(skip)]
+    pub profile: Profile,
+    #[serde(skip)]
+    pub dir: PathBuf,
+    #[serde(skip)]
+    pub until: Instant,
+    #[serde(skip)]
+    pub serial: u64,
+}
+
+impl Model {
+    pub fn new(dir: PathBuf, role: Role, name: String) -> Result<Shared> {
+        let profile = Profile::open(&dir)?;
+        let selected = if role == Role::Student {
+            profile.trusted.keys().next().cloned()
+        } else {
+            None
+        };
+        let m = Self {
+            role,
+            name: wire::name(&name)?,
+            id: hex::encode(profile.public),
+            dir,
+            profile,
+            selected,
+            addresses: vec![],
+            manual: None,
+            peers: BTreeMap::new(),
+            error: String::new(),
+            notice: String::new(),
+            until: Instant::now(),
+            serial: 0,
+        };
+        Ok(Arc::new(Mutex::new(m)))
+    }
+    pub fn open(&self) -> bool {
+        self.until > Instant::now()
+    }
+    pub fn snapshot(&self) -> String {
+        let mut data = serde_json::to_value(self).expect("model is serializable");
+        data["trusted"] = serde_json::json!(self.profile.trusted);
+        data["seconds"] = serde_json::json!(
+            self.until
+                .saturating_duration_since(Instant::now())
+                .as_secs_f32()
+                .ceil() as u32
+        );
+        data["version"] = serde_json::json!(env!("CARGO_PKG_VERSION"));
+        data.to_string()
+    }
+    pub fn trust(&mut self, id: &str, name: &str) -> Result<()> {
+        let mut next = self.profile.clone();
+        if self.role == Role::Student {
+            next.trusted.clear();
+        }
+        next.trusted.insert(id.into(), name.into());
+        next.save(&self.dir)?;
+        self.profile = next;
+        Ok(())
+    }
+    pub fn apply(&mut self, a: Action) -> Result<()> {
+        use Action::*;
+        self.notice.clear();
+        match (self.role, a) {
+            (Role::Teacher, Open) => self.until = Instant::now() + Duration::from_secs(180),
+            (Role::Teacher, Close) => {
+                self.until = Instant::now();
+                self.peers.retain(|_, p| p.code.is_none());
+            }
+            (Role::Student, Select { id }) => {
+                ensure!(
+                    self.selected.is_none() && self.peers.contains_key(&id),
+                    "Список изменился. Выбери педагога ещё раз."
+                );
+                self.selected = Some(id);
+            }
+            (Role::Student, Cancel) if self.profile.trusted.is_empty() => {
+                self.selected = None;
+                self.peers.clear();
+            }
+            (Role::Student, Address { ip }) => {
+                self.manual = if ip.trim().is_empty() {
+                    None
+                } else {
+                    let addr = ip
+                        .trim()
+                        .parse::<Ipv4Addr>()
+                        .map_err(|_| anyhow::anyhow!("Проверь IP-адрес"))?;
+                    ensure!(crate::net::local(addr), "Нужен адрес в локальной сети");
+                    Some(addr)
+                };
+            }
+            (
+                Role::Teacher,
+                Decide {
+                    id,
+                    session,
+                    accept,
+                },
+            ) => {
+                let p = self
+                    .peers
+                    .get(&id)
+                    .filter(|p| p.session == session && p.code.is_some() && self.open())
+                    .ok_or_else(|| anyhow::anyhow!("Заявка устарела. Сверь новый код."))?;
+                if accept {
+                    let name = p.name.clone();
+                    self.trust(&id, &name)?;
+                    self.peers.get_mut(&id).unwrap().code = None;
+                } else {
+                    self.peers.remove(&id);
+                }
+            }
+            (_, Forget { id }) => {
+                ensure!(self.profile.trusted.contains_key(&id), "ПК уже отключён");
+                let mut next = self.profile.clone();
+                next.trusted.remove(&id);
+                next.save(&self.dir)?;
+                self.profile = next;
+                self.peers.remove(&id);
+                if self.role == Role::Student {
+                    self.selected = None;
+                }
+            }
+            _ => bail!("Действие недоступно"),
+        }
+        Ok(())
+    }
+}

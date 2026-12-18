@@ -1,0 +1,122 @@
+mod model;
+mod net;
+mod store;
+#[cfg(test)]
+mod tests;
+mod wire;
+
+use anyhow::{Context, Result};
+use model::{Action, Model};
+use serde::Serialize;
+use std::path::PathBuf;
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    window::WindowBuilder,
+};
+use tao::{
+    platform::windows::{IconExtWindows, WindowBuilderExtWindows},
+    window::Icon,
+};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder};
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Teacher,
+    Student,
+}
+
+pub fn launch(role: Role) {
+    if let Err(e) = run(role) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+        let msg: Vec<u16> = format!("{e:#}\0").encode_utf16().collect();
+        let title: Vec<u16> = "Дирижёр\0".encode_utf16().collect();
+        // Both strings have a trailing NUL and remain alive for the dialog.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                msg.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+}
+
+fn run(role: Role) -> Result<()> {
+    let (subdir, title, w, h) = match role {
+        Role::Teacher => ("teacher", "Дирижёр · Педагог", 1030., 700.),
+        Role::Student => ("student", "Дирижёр · Ученик", 560., 660.),
+    };
+    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Нет папки LocalAppData")?)
+        .join("Dirizher")
+        .join(subdir);
+    std::fs::create_dir_all(&dir)?;
+    let guard = std::fs::File::create(dir.join("app.lock"))?;
+    guard.try_lock().context("Это приложение уже открыто")?;
+    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into());
+    let shared = Model::new(dir.clone(), role, name)?;
+    net::start(shared.clone(), net::Network::default())?;
+
+    let events = EventLoopBuilder::<String>::with_user_event().build();
+    let window = WindowBuilder::new()
+        .with_title(title)
+        .with_window_icon(Icon::from_resource(1, None).ok())
+        .with_taskbar_icon(Icon::from_resource(1, None).ok())
+        .with_min_inner_size(LogicalSize::new(410., 470.))
+        .with_inner_size(LogicalSize::new(w, h))
+        .build(&events)?;
+    let html = include_str!("../ui/index.html")
+        .replace("/*theme*/", include_str!("../ui/style.css"))
+        .replace("/*app*/", include_str!("../ui/app.js"));
+    let proxy = events.create_proxy();
+    let mut context = WebContext::new(Some(dir.join("view")));
+    let first_page = std::cell::Cell::new(true);
+    let view = WebViewBuilder::new_with_web_context(&mut context)
+        .with_html(html)
+        .with_devtools(false)
+        // NavigateToString reports the initial inline document as a data URL.
+        // No subsequent navigation, dropped document or external page is allowed.
+        .with_navigation_handler(move |_| first_page.replace(false))
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_ipc_handler(move |req| {
+            if req.body().len() < 1024 {
+                let _ = proxy.send_event(req.into_body());
+            }
+        })
+        .build(&window)
+        .context(
+            "Не удалось открыть интерфейс. Проверь наличие Microsoft Edge WebView2 Runtime.",
+        )?;
+    let mut last = String::new();
+    events.run(move |event, _, control| {
+        let _keep_alive = (&window, &guard, &context);
+        *control = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *control = ControlFlow::Exit,
+            Event::UserEvent(input) => {
+                let mut m = shared.lock().unwrap();
+                if input == "ready" {
+                    last.clear();
+                } else if input != "poll"
+                    && let Ok(action) = serde_json::from_str::<Action>(&input)
+                    && let Err(e) = m.apply(action)
+                {
+                    m.notice = e.to_string();
+                }
+                let data = m.snapshot();
+                drop(m);
+                if last != data {
+                    let _ = view.evaluate_script(&format!("window.paint({data})"));
+                    last = data;
+                }
+            }
+            _ => {}
+        }
+    })
+}
