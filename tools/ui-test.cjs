@@ -103,6 +103,31 @@ async function shot(page, name) {
   console.log("both applications connected");
   await shot(t, "teacher-online");
   await shot(s, "student-online");
+  if (process.env.TEST_ATTENTION) {
+    const startScreens = async (selector) => {
+      const next = s.context().waitForEvent("page", { timeout: 9000 });
+      await t.click(selector);
+      const screen = await next;
+      await screen.waitForSelector("#openPin", { timeout: 5000 });
+      await t.getByText("Снять заставку", { exact: true }).waitFor({ timeout: 9500 });
+      return screen;
+    };
+    let screen = await startScreens(".focusBtn");
+    await shot(screen, "attention");
+    await t.click(".attentionControls [data-attention=off]");
+    await screen.waitForEvent("close", { timeout: 7000 });
+    console.log("Teacher release PASS");
+    screen = await startScreens(".attentionControls [data-attention=on]");
+    await screen.click("#openPin");
+    for (const pin of ["111111", "398712"]) {
+      await screen.fill("input", pin);
+      await screen.click("form button");
+      if (pin === "111111") await screen.getByText("Неверный PIN").waitFor({ timeout: 3000 });
+    }
+    await screen.waitForEvent("close", { timeout: 7000 });
+    await t.waitForSelector(".focusBtn[data-attention=on]", { timeout: 10000 });
+    console.log("PIN release PASS");
+  }
   await t.click("[data-rename]");
   await t.fill("input[name=alias]", "Парта 12");
   await t.click("button[data-alias]");
@@ -114,13 +139,14 @@ async function shot(page, name) {
   await t.click("dialog [data-dismiss]");
   await s.click("[data-win=close]");
   await wait(350);
-  await s.evaluate(() => window.ipc.postMessage("tray:exit"));
+  await s.evaluate(() => window.ipc.postMessage("tray:preferences"));
   await s.fill("[name=current]", "111111");
   await s.click("dialog button[type=submit]");
   await s.getByText("Неверный PIN").waitFor();
   await s.click("[data-dismiss]");
   await t.click("[data-settings]");
   await t.fill("[name=current]", "398712");
+  await t.click("dialog button[type=submit]");
   await t.fill("[name=new_pin]", "508124");
   await t.fill("[name=repeat]", "508124");
   await t.click("dialog button[type=submit]");
@@ -129,7 +155,16 @@ async function shot(page, name) {
   await t.click("[data-filter=off]");
   await t.getByText("Все компьютеры в сети").waitFor();
   await t.click("nav [data-filter=all]");
-  ts.proc.kill();
+  if (process.env.TEST_ATTENTION) {
+    const next = s.context().waitForEvent("page", { timeout: 9000 });
+    await t.click(".focusBtn");
+    const screen = await next;
+    await screen.waitForSelector("#openPin", { timeout: 5000 });
+    const start = Date.now();
+    ts.proc.kill();
+    await screen.waitForEvent("close", { timeout: 20000 });
+    console.log("lost connection release", Date.now() - start);
+  } else ts.proc.kill();
   await s.getByText("Восстанавливаю связь").waitFor({ timeout: 13500 });
   console.log("student noticed offline");
   await wait(600);
@@ -149,11 +184,13 @@ async function shot(page, name) {
   await t.getByText("Подключи первый компьютер").waitFor();
   await s.getByText(/удалил привязку/).waitFor({ timeout: 12500 });
   console.log("revocation PASS");
-  await s.click("[data-exit]");
+  await s.click("[data-settings]");
   await s.fill("[name=current]", "398712");
   await s.click("dialog button[type=submit]");
   await s.getByText("Неверный PIN").waitFor();
   await s.fill("[name=current]", "508124");
+  await s.click("dialog button[type=submit]");
+  await s.click("[data-exit]");
   await s.click("dialog button[type=submit]");
   await wait(1500);
   if (ss.proc.exitCode !== 0) throw Error("PIN exit failed");

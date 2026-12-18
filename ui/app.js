@@ -1,11 +1,23 @@
 "use strict";
+for (const edge of ["n", "s", "w", "e", "nw", "ne", "sw", "se"]) {
+  const grip = document.createElement("div");
+  grip.className = "grip " + edge;
+  grip.onmousedown = (e) => {
+    if (e.button === 0) {
+      e.preventDefault();
+      window.ipc.postMessage("resize:" + edge);
+    }
+  };
+  document.body.append(grip);
+}
 const caption = document.getElementById("caption");
 caption.onmousedown = (e) => {
-  if (e.button === 0 && !e.target.closest("button"))
+  if (e.button === 0 && !e.target.closest("button") && !e.target.closest("#caption"))
     window.ipc.postMessage(e.detail === 2 ? "win:max" : "win:drag");
 };
 caption.onclick = (e) => {
-  if (e.target.dataset.win) window.ipc.postMessage("win:" + e.target.dataset.win);
+  const action = e.target.closest("[data-win]")?.dataset.win;
+  if (action) window.ipc.postMessage("win:" + action);
 };
 const byId = (id) => document.getElementById(id);
 const root = byId("root"),
@@ -80,6 +92,11 @@ function teacher(s) {
   const pending = peers.filter((p) => p.code && s.seconds);
   const count = known.filter((p) => p.online).length;
   const items = known.filter((p) => filter === "all" || (filter === "on" ? p.online : !p.online));
+  const ready = known.filter((p) => p.online && p.capable);
+  const active = ready.filter((p) => p.focus);
+  const controls = ready.length
+    ? `<div class="attentionControls">${active.length !== ready.length ? '<button data-attention="on">Внимание на экран</button>' : ""}${active.length ? '<button class="dark" data-attention="off">Снять у всех</button>' : ""}</div>`
+    : "";
   const filters = [
     ["all", "grid", "Все ПК", known.length],
     ["on", "wifi", "В сети", count],
@@ -112,7 +129,7 @@ function teacher(s) {
       <h3><button class="rename" title="Переименовать" data-rename="${p.id}">${esc(p.name)} <span>✎</span></button></h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p>
       <small>${p.online ? (p.version ? "v" + esc(p.version) : "v0.1 · Обнови вручную") : s.updates.scheduled ? "Проверю версию при подключении" : ""}</small>
       ${p.transfer ? `<p class="transfer">${esc(p.transfer)}</p>` : ""}
-      <button class="task-open" data-tasks="${p.id}">Задачи ${p.tasks ? "· " + p.tasks.length : ""} ${icon("arrow", 16)}</button></article>`,
+      <button class="task-open" data-tasks="${p.id}">Задачи ${p.tasks ? "· " + p.tasks.length : ""} ${icon("arrow", 16)}</button>${p.online && p.capable ? `<button class="focusBtn ${p.focus ? "active" : ""}" data-attention="${p.focus ? "off" : "on"}" data-peer="${p.id}">${icon("pc", 17)}${p.focus ? (p.showing ? "Снять заставку" : "Снять · отправлено") : p.showing ? "Снимаю…" : "Внимание на экран"}</button>` : ""}</article>`,
       )
       .join("")}</div>`;
   } else if (!pending.length) {
@@ -124,7 +141,7 @@ function teacher(s) {
       ${s.seconds ? "<button data-help>Как подключиться</button>" : `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>`}</div>`;
   }
   return `<div class="top">${side}<section class="board"><div class="between"><h1 class="title"><b>Мой</b> класс</h1>
-    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div>${timer}${requests}${content}</section></div>`;
+    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div>${controls}${timer}${requests}${content}</section></div>`;
 }
 function student(s) {
   const id = s.selected;
@@ -155,7 +172,7 @@ function student(s) {
     ${id && !known ? '<button data-action="cancel">Отменить</button>' : ""}
     ${known ? '<button data-hide class="dark">Свернуть в трей</button>' : ""}</div>
     <div class="foot"><small>${esc(s.name)} · ID ${short(s.id)}</small>
-      <div class="actions">${!online ? "<button data-manual>Ввести IP</button>" : ""}${known ? "<button data-disconnect>Отключиться</button>" : ""}<button data-exit>Выйти</button></div></div></section>`;
+      <div class="actions">${!known && !online ? "<button data-manual>Ввести IP</button>" : ""}</div></div></section>`;
 }
 function updatePanel(s) {
   const u = s.updates;
@@ -179,58 +196,58 @@ function updatePanel(s) {
 let welcomeShown = false;
 const pinField = (name, label, required = true) =>
   `<label class="pinfield">${label}<input type="password" name="${name}" maxlength="10" inputmode="numeric" pattern="[0-9]{6,10}" ${required ? "required" : ""} autocomplete="off" title="От 6 до 10 цифр" placeholder="6–10 цифр"></label>`;
-function preferences(mode = "save") {
-  const teacher = state.role === "teacher";
-  const first = state.startup === null;
-  const settings = mode === "save";
-  const locked = state.protected && (!settings || teacher || !first);
-  const title = settings
-    ? first
-      ? "Первый запуск"
-      : "Настройки"
-    : mode === "disconnect"
-      ? "Удалить привязку?"
-      : "Выйти из программы?";
-  const prompt = !settings
-    ? mode === "disconnect"
-      ? "Для повторного подключения нужно будет снова сверить код."
-      : "Связь с педагогом прервётся до следующего запуска."
-    : teacher
-      ? "PIN для выхода и смены настроек на ПК класса."
-      : "При подключении педагог видит имена запущенных программ. Крестик сворачивает окно в трей.";
-  const startup = settings
-    ? `<label class="startup"><input name="startup" type="checkbox" ${state.startup !== false ? "checked" : ""}><span>Запускать при входе в Windows<small>${teacher ? "Открывать окно педагога" : "Показывать только значок в трее"}</small></span></label>`
-    : "";
-  const current = state.protected ? pinField("current", teacher ? "Текущий PIN" : "PIN педагога") : "";
-  const change =
-    settings && teacher
-      ? pinField("new_pin", locked ? "Новый PIN · если хочешь сменить" : "PIN педагога", !locked) +
-        pinField("repeat", "Повтори новый PIN", !locked)
-      : "";
-  const extra =
-    settings && !teacher
-      ? `<p class="pin-status">${icon("lock", 16)}${state.protected ? "Для выхода нужен PIN педагога" : "PIN появится после подключения к педагогу с версией 0.3.0 или новее."}</p>`
-      : "";
-  const label = settings ? "Сохранить" : mode === "disconnect" ? "Отключиться" : "Выйти";
+let lockTimer;
+window.lockSettings = () => {
+  clearTimeout(lockTimer);
+  window.ipc.postMessage("lock");
+  if (dialog.classList.contains("preferences")) {
+    window.clearPrivateFields();
+    dialog.close();
+  }
+};
+function preferences(mode = "unlock") {
+  const teacher = state.role === "teacher",
+    first = !state.protected;
+  if (first) mode = teacher || state.startup === null ? "save" : "waiting";
+  const settings = mode === "save",
+    auth = mode === "unlock",
+    waiting = mode === "waiting";
+  const label = {
+    save: "Сохранить",
+    unlock: "Открыть",
+    disconnect: "Отключиться",
+    exit: "Выйти",
+    waiting: "Понятно",
+  }[mode];
+  let content = "";
+  if (settings) {
+    content = `${first ? `<h2>${teacher ? "PIN педагога" : "Ученик"}</h2>` : tiles(state.role)}
+${!teacher ? '<p class="hint">Педагог видит имена запущенных программ. Крестик сворачивает окно в трей.</p>' : ""}
+<label class="startup"><input name="startup" type="checkbox" ${state.startup !== false ? "checked" : ""}><span>Запускать при входе в Windows<small>${teacher ? "Открывать окно педагога" : "Показывать только значок в трее"}</small></span></label>
+${teacher ? pinField("new_pin", first ? "Задай PIN" : "Новый PIN · если хочешь сменить", first) + pinField("repeat", "Повтори PIN", first) : ""}
+${!teacher && !first ? `<div class="manage">${state.trusted[state.selected] ? '<button type="button" data-disconnect>Отключиться</button>' : ""}<button type="button" data-exit>Выйти из программы</button></div>` : ""}`;
+  } else if (auth)
+    content = `<div class="gate">${icon("lock", 26)}<h2>Настройки</h2></div>${pinField("current", "PIN педагога")}`;
+  else if (waiting) content = "<p>Настройки откроются после получения PIN от педагога.</p>";
+  else content = mode === "exit" ? "<h2>Выйти из программы?</h2>" : "<h2>Удалить привязку?</h2>";
   dialog.className = "preferences";
-  dialog.innerHTML = `<form data-mode="${mode}" autocomplete="off">
-    ${settings ? tiles(state.role) : `<h2>${title}</h2>`}<p class="hint">${prompt}</p>${startup}${current}${change}${extra}
-    <p id="prefError" role="alert"></p>
-    <div class="actions">${!first || !settings ? '<button type="button" class="light" data-dismiss>Отмена</button>' : ""}
-    <button type="submit" class="${settings ? "dark" : "danger"}">${label}</button></div></form>`;
+  dialog.innerHTML = `<form data-mode="${mode}" autocomplete="off">${content}<p id="prefError" role="alert"></p>
+<div class="actions">${!waiting && !(settings && first) ? '<button type="button" class="light" data-dismiss>Отмена</button>' : ""}
+<button type="${waiting ? "button" : "submit"}" ${waiting ? "data-dismiss" : ""} class="${settings || auth || waiting ? "dark" : "danger"}">${label}</button></div></form>`;
   if (!dialog.open) dialog.showModal();
-  if (settings) pick(dialog.querySelector("[aria-pressed=true]"));
+  if (settings && !first) pick(dialog.querySelector("[aria-pressed=true]"));
   dialog.querySelector("input[type=password]:enabled")?.focus();
 }
 function submitPreferences(form) {
   const operation = form.dataset.mode;
   const fields = form.elements;
-  const data = { operation, current: fields.current?.value || "" };
+  const data = { operation };
+  if (operation === "unlock") data.current = fields.current.value;
   if (operation === "save") {
     data.startup = fields.startup.checked;
-    if (form.dataset.role !== state.role) {
+    if (form.dataset.role && form.dataset.role !== state.role) {
       form.querySelector("[type=submit]").disabled = true;
-      return requestRole(form.dataset.role, data.current, data.startup);
+      return requestRole(form.dataset.role, data.startup);
     }
     data.new_pin = fields.new_pin?.value || "";
     if (data.new_pin !== (fields.repeat?.value || "")) {
@@ -250,6 +267,12 @@ window.preferenceResult = (error) => {
   const field = byId("prefError");
   if (!field) return;
   if (!error) {
+    if (dialog.open && dialog.querySelector("[data-mode=unlock]")) {
+      window.clearPrivateFields();
+      clearTimeout(lockTimer);
+      lockTimer = setTimeout(window.lockSettings, 89000);
+      return preferences("save");
+    }
     dialog.close();
     window.clearPrivateFields();
     return;
@@ -262,13 +285,18 @@ window.preferenceResult = (error) => {
     current.focus();
   }
 };
-window.menuAction = (action) => preferences(action === "preferences" ? "save" : action);
+window.menuAction = () => {
+  if (!dialog.open) preferences();
+};
 dialog.addEventListener("close", () => {
   window.clearPrivateFields();
+  clearTimeout(lockTimer);
+  window.ipc.postMessage("lock");
   dialog.className = "";
 });
 dialog.addEventListener("cancel", (e) => {
-  if (state.startup === null && dialog.querySelector("[data-mode=save]")) e.preventDefault();
+  if (!state.protected && state.startup === null && dialog.querySelector("[data-mode=save]"))
+    e.preventDefault();
 });
 const recent = new Map();
 function updateRecent(old, s) {
@@ -323,7 +351,7 @@ dialog.addEventListener("close", () => {
 });
 function renderPage(s, force = false) {
   updateRecent(state, s);
-  caption.firstChild.textContent = s.role === "teacher" ? "Дирижёр  ·  Педагог" : "Дирижёр  ·  Ученик";
+
   state = s;
   if (dialog.dataset.pc) listTasks();
   const page = JSON.stringify({ ...s, seconds: !!s.seconds });
@@ -347,9 +375,11 @@ function renderPage(s, force = false) {
     ${isTeacher ? teacher(s) : student(s)}`;
   if (previous !== markup) {
     root.innerHTML = markup;
+    root.querySelector("header").onmousedown = caption.onmousedown;
+    root.querySelector("header").append(caption);
     previous = markup;
   }
-  if (s.startup === null && !pending && !welcomeShown) {
+  if ((s.startup === null || (isTeacher && !s.protected)) && !pending && !welcomeShown) {
     welcomeShown = true;
     preferences();
   }
@@ -365,6 +395,7 @@ document.addEventListener("click", (event) => {
   if (pending) return;
   const d = b.dataset;
   if (d.role) return pick(b);
+  if (d.attention) send("attention", { on: d.attention === "on", id: d.peer || null });
   if (d.tasks) showTasks(d.tasks);
   if (d.tab) {
     dialog.dataset.tab = d.tab;
@@ -472,9 +503,9 @@ window.showPicker = () => {
   root.firstChild.onmousedown = caption.onmousedown;
   root.firstChild.onclick = caption.onclick;
 };
-function requestRole(role, current, startup) {
+function requestRole(role, startup) {
   pending = role;
-  window.ipc.postMessage("choose:" + JSON.stringify({ role, current, startup }));
+  window.ipc.postMessage("choose:" + JSON.stringify({ role, startup }));
 }
 function pick(b) {
   const role = b.dataset.role;
@@ -482,6 +513,8 @@ function pick(b) {
   const form = b.form,
     change = role !== state.role;
   form.dataset.role = role;
+  const manage = form.querySelector(".manage");
+  if (manage) manage.hidden = change;
   for (const t of form.querySelectorAll(".tile")) t.setAttribute("aria-pressed", t === b);
   for (const el of form.querySelectorAll(".pinfield,.pin-status,.hint")) {
     const input = el.querySelector("input");

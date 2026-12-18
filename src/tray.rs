@@ -17,14 +17,8 @@ impl StudentTray {
         let status = MenuItem::new("Дирижёр · Ученик", false, None);
         let show = MenuItem::with_id("show", "Открыть Дирижёр", true, None);
         let settings = MenuItem::with_id("preferences", "Настройки…", true, None);
-        let exit = MenuItem::with_id("exit", "Выйти…", true, None);
-        let menu = Menu::with_items(&[
-            &status,
-            &PredefinedMenuItem::separator(),
-            &show,
-            &settings,
-            &exit,
-        ])?;
+        let menu =
+            Menu::with_items(&[&status, &PredefinedMenuItem::separator(), &show, &settings])?;
         let tray = TrayIconBuilder::new()
             .with_tooltip("Дирижёр · Ученик")
             .with_icon(Icon::from_resource(1, Some((32, 32)))?)

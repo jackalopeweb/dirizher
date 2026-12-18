@@ -1,3 +1,4 @@
+mod attention;
 mod choose;
 mod dpapi;
 #[cfg(target_env = "gnu")]
@@ -88,7 +89,7 @@ fn run() -> Result<()> {
     let window = WindowBuilder::new()
         .with_title(title)
         .with_decorations(false)
-        .with_undecorated_shadow(true)
+        .with_undecorated_shadow(false)
         .with_visible(!in_tray)
         .with_window_icon(Icon::from_resource(1, None).ok())
         .with_taskbar_icon(Icon::from_resource(1, None).ok())
@@ -136,10 +137,12 @@ fn run() -> Result<()> {
             "Не удалось открыть интерфейс. Проверь наличие Microsoft Edge WebView2 Runtime.",
         )?;
     let mut last = String::new();
-    events.run(move |event, _, control| {
+    let mut screens = Vec::new();
+    events.run(move |event, target, control| {
         let _keep_alive = (&window, &context);
         *control = ControlFlow::Wait;
         match event {
+            Event::WindowEvent { window_id, .. } if window_id != window.id() => {}
             Event::WindowEvent {
                 event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
                 ..
@@ -160,12 +163,50 @@ fn run() -> Result<()> {
             } => {
                 if active.as_ref().is_some_and(|s| s.tray.is_some()) {
                     window.set_visible(false);
-                    let _ = view.evaluate_script("window.clearPrivateFields?.()");
+                    let _ = view.evaluate_script("window.lockSettings?.()");
                 } else {
                     *control = ControlFlow::Exit;
                 }
             }
             Event::UserEvent(input) => {
+                if let Some(session) = active.as_ref().filter(|s| s.tray.is_some()) {
+                    let was = !screens.is_empty();
+                    if input == "poll" || input == "tray:tick" || input.starts_with("release:") {
+                        attention::refresh(
+                            &mut screens,
+                            &session.shared,
+                            target,
+                            &sender,
+                            &mut context,
+                            &input,
+                        );
+                        if !was && !screens.is_empty() {
+                            preferences::lock(&mut session.shared.lock().unwrap());
+                            let _ = view.evaluate_script("window.lockSettings()");
+                        }
+                    }
+                    if !screens.is_empty() || input.starts_with("release:") {
+                        return;
+                    }
+                }
+                if let Some(edge) = input.strip_prefix("resize:") {
+                    use tao::window::ResizeDirection::*;
+                    let dir = match edge {
+                        "n" => North,
+                        "s" => South,
+                        "e" => East,
+                        "w" => West,
+                        "ne" => NorthEast,
+                        "nw" => NorthWest,
+                        "se" => SouthEast,
+                        "sw" => SouthWest,
+                        _ => return,
+                    };
+                    if !window.is_maximized() {
+                        let _ = window.drag_resize_window(dir);
+                    }
+                    return;
+                }
                 match input.as_str() {
                     "win:drag" => {
                         let _ = window.drag_window();
@@ -182,7 +223,7 @@ fn run() -> Result<()> {
                     "win:close" => {
                         if active.as_ref().is_some_and(|s| s.tray.is_some()) {
                             window.set_visible(false);
-                            let _ = view.evaluate_script("window.clearPrivateFields?.()");
+                            let _ = view.evaluate_script("window.lockSettings?.()");
                         } else {
                             *control = ControlFlow::Exit;
                         }
@@ -224,10 +265,7 @@ fn run() -> Result<()> {
                     if input == "tray:tick" {
                         return;
                     }
-                    if matches!(
-                        input.as_str(),
-                        "tray:show" | "tray:preferences" | "tray:exit"
-                    ) {
+                    if matches!(input.as_str(), "tray:show" | "tray:preferences") {
                         window.set_minimized(false);
                         window.set_visible(true);
                         window.set_focus();
@@ -235,7 +273,7 @@ fn run() -> Result<()> {
                     }
                     if input == "tray:hide" {
                         window.set_visible(false);
-                        let _ = view.evaluate_script("window.clearPrivateFields?.()");
+                        let _ = view.evaluate_script("window.lockSettings?.()");
                         return;
                     }
                 }
@@ -247,6 +285,10 @@ fn run() -> Result<()> {
                     _ => {}
                 }
                 let mut m = shared.lock().unwrap();
+                if input == "lock" {
+                    preferences::lock(&mut m);
+                    return;
+                }
                 let mut response = None;
                 if let Some(raw) = input.strip_prefix("prefs:") {
                     let result = serde_json::from_str::<preferences::Request>(raw)
@@ -281,7 +323,7 @@ fn run() -> Result<()> {
                         serde_json::json!(error)
                     ));
                 }
-                if matches!(input.as_str(), "tray:preferences" | "tray:exit") {
+                if matches!(input.as_str(), "tray:preferences") {
                     let _ = view.evaluate_script(&format!(
                         "window.menuAction({})",
                         serde_json::json!(&input[5..])

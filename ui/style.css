@@ -724,40 +724,6 @@ dialog .light {
     transition: none !important;
   }
 }
-#caption {
-  display: flex;
-  align-items: center;
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  height: 35px;
-  background: #f4f4fb;
-  user-select: none;
-  padding-left: 17px;
-  border-bottom: 1px solid #eaeaf4;
-}
-#caption span {
-  flex: 1;
-  font-size: 12px;
-  font-weight: 600;
-  color: #56566b;
-}
-#caption button {
-  background: transparent;
-  min-height: 34px;
-  width: 46px;
-  padding: 0;
-  border-radius: 0;
-  font: 18px "Segoe UI";
-  transform: none;
-}
-#caption button:hover {
-  background: #e3e3f2;
-}
-#caption button:last-child:hover {
-  background: #c63640;
-  color: white;
-}
 main header {
   height: 70px;
 }
@@ -782,10 +748,10 @@ main header {
     min-height: auto;
   }
   .board {
-    min-height: calc(100vh - 186px);
+    min-height: calc(100vh - 151px);
   }
   .student .board {
-    min-height: calc(100vh - 120px);
+    min-height: calc(100vh - 84px);
   }
 }
 .card .rename {
@@ -866,16 +832,8 @@ main {
 @media (min-width: 801px) {
   .top,
   .student .board {
-    min-height: calc(100vh - 119px);
+    min-height: calc(100vh - 84px);
   }
-}
-#caption {
-  padding: 0 12px 0 21px;
-}
-#caption button {
-  border-radius: 14px;
-  min-height: 28px;
-  width: 39px;
 }
 .picker {
   display: flex;
@@ -1008,4 +966,172 @@ dialog.preferences {
   .filters button b {
     display: none;
   }
+}
+header {
+  gap: 12px;
+  user-select: none;
+  cursor: default;
+}
+header .row {
+  margin-left: auto;
+}
+#caption {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  background: var(--paper);
+  border-radius: 24px;
+}
+#caption button {
+  background: transparent;
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+#caption svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+#caption button:hover {
+  background: white;
+}
+#caption button:last-child:hover {
+  background: #ffdbd3;
+}
+.manage,
+.gate {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.gate {
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--violet);
+}
+.gate h2 {
+  margin: 0;
+}
+.manage button {
+  flex: 1;
+  background: #ffe5de;
+  color: #8a2c20;
+  padding: 8px;
+  font-size: 13px;
+}
+.grip {
+  position: fixed;
+  z-index: 500;
+  user-select: none;
+}
+.n,
+.s {
+  left: 20px;
+  right: 20px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.w,
+.e {
+  top: 20px;
+  bottom: 20px;
+  width: 6px;
+  cursor: ew-resize;
+}
+.ne,
+.nw,
+.se,
+.sw {
+  width: 22px;
+  height: 22px;
+  cursor: nwse-resize;
+}
+.sw,
+.ne {
+  cursor: nesw-resize;
+}
+.n,
+.ne,
+.nw {
+  top: 0;
+}
+.s,
+.se,
+.sw {
+  bottom: 0;
+}
+.w,
+.nw,
+.sw {
+  left: 0;
+}
+.e,
+.ne,
+.se {
+  right: 0;
+}
+@media (max-width: 850px) {
+  header .version,
+  header .badge,
+  .update-button span {
+    display: none;
+  }
+  header .row {
+    gap: 4px;
+  }
+}
+@media (max-width: 590px) {
+  header .brand {
+    font-size: 17px;
+    gap: 5px;
+  }
+  header .brand svg {
+    width: 32px;
+  }
+  header .row button {
+    width: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+  header {
+    gap: 5px;
+    padding: 0;
+  }
+  #caption button {
+    width: 28px;
+    height: 28px;
+  }
+  #caption {
+    gap: 0;
+  }
+}
+@media (max-width: 455px) {
+  header .brand {
+    font-size: 0;
+  }
+}
+.attentionControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.attentionControls button:not(.dark),
+.focusBtn.active {
+  background: var(--yellow);
+}
+.focusBtn {
+  width: 100%;
+  margin-top: 7px;
+  min-height: 36px;
+  font-size: 13px;
+  padding: 7px;
+  background: var(--violet);
 }

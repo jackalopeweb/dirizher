@@ -19,6 +19,7 @@ use windows::{
 #[derive(Default)]
 pub struct Attempts {
     errors: u8,
+    unlocked_until: Option<Instant>,
     blocked_until: Option<Instant>,
 }
 
@@ -58,12 +59,13 @@ pub fn sync_pin(model: &mut Model, value: &str) -> Result<()> {
     next.pin_verifier = Some(value.into());
     next.save(&model.dir)?;
     model.profile = next;
+    lock(model);
     model.attempts = Attempts::default();
     Ok(())
 }
 pub fn check(model: &mut Model, pin: &str) -> Result<()> {
     let Some(value) = &model.profile.pin_verifier else {
-        return Ok(());
+        bail!("PIN ещё не задан");
     };
     let attempts = &mut model.attempts;
     if let Some(deadline) = attempts.blocked_until
@@ -151,18 +153,10 @@ pub fn change_shortcut(link: &Path, target: &Path, on: bool) -> Result<()> {
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    Save {
-        startup: bool,
-        current: String,
-        new_pin: String,
-    },
-    Exit {
-        current: String,
-    },
-    Disconnect {
-        current: String,
-        id: String,
-    },
+    Unlock { current: String },
+    Save { startup: bool, new_pin: String },
+    Exit,
+    Disconnect { id: String },
 }
 pub enum Outcome {
     Saved,
@@ -170,15 +164,33 @@ pub enum Outcome {
     Disconnected,
 }
 
+pub fn lock(model: &mut Model) {
+    model.attempts.unlocked_until = None;
+}
+pub fn authorized(model: &Model) -> Result<()> {
+    ensure!(
+        model.profile.pin_verifier.is_some()
+            && model
+                .attempts
+                .unlocked_until
+                .is_some_and(|t| t > Instant::now()),
+        "Открой настройки заново и введи PIN"
+    );
+    Ok(())
+}
 pub fn apply(model: &mut Model, request: Request) -> Result<Outcome> {
     match request {
-        Request::Save {
-            startup,
-            current,
-            new_pin,
-        } => {
-            if model.profile.startup.is_some() || model.role == Role::Teacher {
-                check(model, &current)?;
+        Request::Unlock { current } => {
+            lock(model);
+            check(model, &current)?;
+            model.attempts.unlocked_until = Some(Instant::now() + Duration::from_secs(90));
+            Ok(Outcome::Saved)
+        }
+        Request::Save { startup, new_pin } => {
+            if model.profile.pin_verifier.is_some()
+                || (model.role == Role::Student && model.profile.startup.is_some())
+            {
+                authorized(model)?;
             }
             let mut next = model.profile.clone();
             if model.role == Role::Teacher && (!new_pin.is_empty() || next.pin_verifier.is_none()) {
@@ -197,24 +209,26 @@ pub fn apply(model: &mut Model, request: Request) -> Result<Outcome> {
                 return Err(e);
             }
             model.profile = next;
+            lock(model);
             model.notice.clear();
             Ok(Outcome::Saved)
         }
-        Request::Exit { current } => {
-            check(model, &current)?;
+        Request::Exit => {
+            authorized(model)?;
             Ok(Outcome::Exit)
         }
-        Request::Disconnect { current, id } => {
+        Request::Disconnect { id } => {
             ensure!(
                 model.role == Role::Student && model.profile.trusted.contains_key(&id),
                 "Нет привязки"
             );
-            check(model, &current)?;
+            authorized(model)?;
             let mut next = model.profile.clone();
             next.trusted.clear();
             next.pin_verifier = None;
             next.save(&model.dir)?;
             model.profile = next;
+            lock(model);
             model.selected = None;
             model.peers.clear();
             model.notice.clear();
@@ -238,8 +252,27 @@ mod tests {
         assert!(!m.snapshot().contains(&hash));
         assert!(check(&mut m, "654321").is_err());
         assert!(check(&mut m, "321912").is_ok());
+        assert!(apply(&mut m, Request::Exit).is_err());
+        apply(
+            &mut m,
+            Request::Unlock {
+                current: "321912".into(),
+            },
+        )
+        .unwrap();
+        assert!(authorized(&m).is_ok());
+        lock(&mut m);
+        assert!(authorized(&m).is_err());
+        apply(
+            &mut m,
+            Request::Unlock {
+                current: "321912".into(),
+            },
+        )
+        .unwrap();
         let hash2 = verifier("821509").unwrap();
         sync_pin(&mut m, &hash2).unwrap();
+        assert!(authorized(&m).is_err());
         let restored = Model::new(dir.path().into(), Role::Student, "Class".into()).unwrap();
         let mut m = restored.lock().unwrap();
         assert!(check(&mut m, "321912").is_err());

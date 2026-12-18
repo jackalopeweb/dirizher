@@ -171,11 +171,15 @@ fn serve(shared: &Shared, socket: TcpStream, ip: Ipv4Addr) -> Result<()> {
         }
         s.serial += 1;
         let session = s.serial;
-        let peer = Peer {
+        let mut peer = Peer {
             tasks: None,
             v2: version.is_some(),
             version,
             transfer: String::new(),
+            capable: false,
+            focus: false,
+            showing: false,
+            revision: 0,
             id: id.clone(),
             ip,
             name,
@@ -184,6 +188,9 @@ fn serve(shared: &Shared, socket: TcpStream, ip: Ipv4Addr) -> Result<()> {
             online: false,
             seen: Instant::now(),
         };
+        peer.capable = peer.version.as_ref().is_some_and(|v| {
+            semver::Version::parse(v).is_ok_and(|v| v >= semver::Version::new(0, 5, 0))
+        });
         s.peers.insert(id.clone(), peer);
         (session, s.name.clone())
     };
@@ -233,6 +240,15 @@ fn teacher_session(
                         Message::PinChanged {
                             verifier: changed.clone(),
                         }
+                    } else if accepted
+                        && p.capable
+                        && verifier.is_some()
+                        && (p.focus || p.showing || p.revision > 0)
+                    {
+                        Message::Attention {
+                            on: p.focus,
+                            revision: p.revision,
+                        }
                     } else if accepted {
                         Message::Pong
                     } else {
@@ -251,7 +267,10 @@ fn teacher_session(
                 _ => Message::Refused,
             }
         };
-        if matches!(decision, Message::Pong) {
+        if matches!(
+            decision,
+            Message::Pong | Message::Attention { on: false, .. }
+        ) {
             let package = {
                 let mut s = shared.lock().unwrap();
                 let class = s.updates.class.clone();
@@ -299,6 +318,33 @@ fn teacher_session(
         }
         accepted = !matches!(decision, Message::Waiting);
         let report = match ch.recv()? {
+            Message::Display {
+                showing,
+                released,
+                revision,
+                names,
+            } if accepted && matches!(decision, Message::Attention { .. }) => {
+                ensure!(
+                    names.as_ref().is_none_or(
+                        |list| list.len() <= 512 && list.iter().all(|n| crate::tasks::valid(n))
+                    ),
+                    "Неверный список"
+                );
+                if let Some(p) = shared
+                    .lock()
+                    .unwrap()
+                    .peers
+                    .get_mut(id)
+                    .filter(|p| p.session == session && p.revision == revision)
+                {
+                    p.showing = showing;
+                    if released && p.focus {
+                        p.focus = false;
+                        p.revision += 1;
+                    }
+                }
+                names
+            }
             Message::Ping => None,
             Message::Tasks { names }
                 if accepted
@@ -374,6 +420,10 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
                         tasks: None,
                         version: None,
                         transfer: String::new(),
+                        capable: false,
+                        focus: false,
+                        showing: false,
+                        revision: 0,
                         v2: offer.upgrade == Some(2),
                         id: offer.id,
                         name,
@@ -461,6 +511,7 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
     let mut ch = Channel::connect(socket, &profile, Some(&peer.id))?;
     let mut enrolled = profile.trusted.contains_key(&peer.id);
     let mut reporting = false;
+    let mut previous_revision = None;
     let mut last_report = None::<Instant>;
     if peer.v2 {
         ch.send(&Message::HelloV2 {
@@ -516,6 +567,7 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
             ch.send(&Message::Failed)?;
             continue;
         }
+        let mut display = None;
         let interval = {
             let mut s = shared.lock().unwrap();
             if s.retired || s.selected.as_ref() != Some(&peer.id) {
@@ -543,7 +595,22 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                     peer.code = None;
                     s.notice.clear();
                 }
-                Message::Pong if peer.online => {}
+                Message::Attention { on, revision }
+                    if peer.online
+                        && enrolled
+                        && s.profile.trusted.contains_key(&peer.id)
+                        && s.profile.pin_verifier.is_some() =>
+                {
+                    let released =
+                        on && previous_revision == Some(revision) && s.attention.is_none();
+                    s.attention =
+                        (on && !released).then(|| Instant::now() + Duration::from_secs(15));
+                    previous_revision = Some(revision);
+                    display = Some((revision, s.displaying, released));
+                }
+                Message::Pong if peer.online => {
+                    s.attention = None;
+                }
                 Message::PinChanged { verifier } if peer.online && enrolled => {
                     crate::preferences::sync_pin(&mut s, &verifier)?
                 }
@@ -566,13 +633,26 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                 Duration::from_millis(500)
             }
         };
-        if reporting && peer.online && last_report.is_none_or(|t| t.elapsed() >= SECOND * 4) {
-            let names = crate::tasks::list();
-            if shared.lock().unwrap().selected.as_ref() != Some(&peer.id) {
-                return Ok(());
-            }
+        let names =
+            if reporting && peer.online && last_report.is_none_or(|t| t.elapsed() >= SECOND * 4) {
+                let names = crate::tasks::list();
+                if shared.lock().unwrap().selected.as_ref() != Some(&peer.id) {
+                    return Ok(());
+                }
+                last_report = Some(Instant::now());
+                Some(names)
+            } else {
+                None
+            };
+        if let Some((revision, showing, released)) = display {
+            ch.send(&Message::Display {
+                showing,
+                released,
+                revision,
+                names,
+            })?;
+        } else if let Some(names) = names {
             ch.send(&Message::Tasks { names })?;
-            last_report = Some(Instant::now());
         } else {
             ch.send(&Message::Ping)?;
         }

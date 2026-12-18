@@ -11,6 +11,11 @@ pub type Shared = Arc<Mutex<Model>>;
 
 #[derive(Clone, Serialize)]
 pub struct Peer {
+    pub capable: bool,
+    pub focus: bool,
+    pub showing: bool,
+    #[serde(skip)]
+    pub revision: u64,
     pub tasks: Option<Vec<String>>,
     pub id: String,
     pub name: String,
@@ -29,6 +34,10 @@ pub struct Peer {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Attention {
+        id: Option<String>,
+        on: bool,
+    },
     Restrict {
         id: String,
         exe: String,
@@ -61,6 +70,10 @@ pub enum Action {
 pub struct Model {
     #[serde(skip)]
     pub retired: bool,
+    #[serde(skip)]
+    pub attention: Option<Instant>,
+    #[serde(skip)]
+    pub displaying: bool,
     #[serde(skip)]
     pub attempts: crate::preferences::Attempts,
     pub updates: crate::updates::Updates,
@@ -108,6 +121,8 @@ impl Model {
             until: Instant::now(),
             serial: 0,
             retired: false,
+            attention: None,
+            displaying: false,
         };
         Ok(Arc::new(Mutex::new(m)))
     }
@@ -143,6 +158,20 @@ impl Model {
         use Action::*;
         self.notice.clear();
         match (self.role, a) {
+            (Role::Teacher, Attention { id, on }) => {
+                ensure!(self.profile.pin_verifier.is_some(), "Сначала задай PIN");
+                for p in self.peers.values_mut().filter(|p| {
+                    p.online
+                        && p.capable
+                        && self.profile.trusted.contains_key(&p.id)
+                        && id.as_ref().is_none_or(|key| key == &p.id)
+                }) {
+                    if p.focus != on {
+                        p.focus = on;
+                        p.revision += 1;
+                    }
+                }
+            }
             (Role::Teacher, Open) => self.until = Instant::now() + Duration::from_secs(180),
             (Role::Teacher, Close) => {
                 self.until = Instant::now();
@@ -159,7 +188,7 @@ impl Model {
                 self.selected = None;
                 self.peers.clear();
             }
-            (Role::Student, Address { ip }) => {
+            (Role::Student, Address { ip }) if self.profile.trusted.is_empty() => {
                 self.manual = if ip.trim().is_empty() {
                     None
                 } else {

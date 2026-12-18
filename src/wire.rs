@@ -64,6 +64,16 @@ pub enum Message {
     Tasks {
         names: Vec<String>,
     },
+    Attention {
+        on: bool,
+        revision: u64,
+    },
+    Display {
+        showing: bool,
+        released: bool,
+        revision: u64,
+        names: Option<Vec<String>>,
+    },
     Pong,
 }
 

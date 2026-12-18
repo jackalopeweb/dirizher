@@ -112,8 +112,6 @@ impl Session {
 #[serde(deny_unknown_fields)]
 pub struct Switch {
     role: String,
-    #[serde(default)]
-    current: String,
     startup: Option<bool>,
 }
 pub fn activate(
@@ -132,7 +130,7 @@ pub fn activate(
             !m.updates.changing && (m.role != Role::Student || m.updates.info.is_empty()),
             "Дождись завершения обновления"
         );
-        preferences::check(m, &request.current)?;
+        preferences::authorized(m)?;
     }
     let next = Session::open(base, role, proxy, false)?;
     let path = base.join("role.txt");

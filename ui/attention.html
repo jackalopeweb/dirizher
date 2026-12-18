@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline';style-src 'unsafe-inline'"
+  /><title>Внимание на экран</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      height: 100vh;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      gap: 3vh;
+      color: #22222b;
+      font: 600 16px "Segoe UI";
+      background-color: #dadaff;
+      background-image:
+        linear-gradient(#bebee94d 1px, transparent 1px),
+        linear-gradient(90deg, #bebee94d 1px, transparent 1px);
+      background-size: 6vmin 6vmin;
+    }
+    svg {
+      width: 75vmin;
+      overflow: visible;
+    }
+    h1 {
+      font-size: 5.2vmin;
+      letter-spacing: -0.04em;
+      margin: 0;
+      padding: 0.28em 0.62em;
+      color: white;
+      background: #22222b;
+      border-radius: 0.6em;
+    }
+    span {
+      color: #ffe784;
+    }
+    button,
+    input {
+      font: inherit;
+      border: 0;
+      padding: 13px 20px;
+      border-radius: 32px;
+      background: white;
+      color: inherit;
+    }
+    button {
+      cursor: pointer;
+      transition: transform 0.2s;
+    }
+    button:hover {
+      transform: scale(1.04);
+    }
+    input {
+      width: 165px;
+    }
+    form button {
+      background: #ffe784;
+    }
+    output {
+      color: #8f251e;
+      position: absolute;
+      bottom: 3vh;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      #hand {
+        transform-origin: 327px 149px;
+        animation: point 3.2s ease-in-out infinite;
+      }
+      #eyes {
+        transform-origin: 223px 134px;
+        animation: blink 4s infinite;
+      }
+      #spark {
+        transform-origin: 435px 55px;
+        animation: pulse 1.6s ease infinite;
+      }
+    }
+    @keyframes point {
+      0%,
+      55%,
+      100% {
+        transform: rotate(0);
+      }
+      22% {
+        transform: rotate(-13deg);
+      }
+      32% {
+        transform: rotate(4deg);
+      }
+    }
+    @keyframes blink {
+      0%,
+      48%,
+      52%,
+      100% {
+        transform: scaleY(1);
+      }
+      50% {
+        transform: scaleY(0.08);
+      }
+    }
+    @keyframes pulse {
+      50% {
+        transform: scale(0.7);
+        opacity: 0.5;
+      }
+    }
+  </style>
+  <svg
+    viewBox="0 0 500 300"
+    fill="#fff"
+    stroke="#22222b"
+    stroke-width="5"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+  >
+    <ellipse cx="204" cy="271" rx="131" ry="11" fill="#bcbce9" stroke="none" />
+    <path d="M182 210l-9 44h67l-10-44z" />
+    <rect x="147" y="249" width="118" height="17" rx="8" />
+    <path d="M108 151Q36 182 74 203" fill="none" stroke-width="13" />
+    <circle cx="76" cy="202" r="20" fill="#ffe784" />
+    <rect x="89" y="54" width="233" height="167" rx="33" fill="#22222b" />
+    <rect x="102" y="66" width="207" height="133" rx="22" />
+    <path id="eyes" d="M201 122v11m56-11v11" stroke-width="11" />
+    <path d="M215 149q14 17 28 0" fill="none" stroke-width="6" />
+    <path d="M206 211l-26-12v25l26-13 26 13v-25z" fill="#ffe784" />
+    <g id="hand">
+      <path d="M319 162q33 28 47-27" fill="none" stroke-width="13" />
+      <path d="M350 153L421 67" stroke-width="9" />
+      <path d="M367 131L421 67" stroke="white" stroke-width="4" />
+      <circle cx="362" cy="139" r="19" fill="#ffe784" />
+    </g>
+    <path id="spark" d="M435 23q2 28 28 30-26 3-28 30-3-27-28-30 25-2 28-30z" fill="#ffe784" />
+    <path d="M45 77h28M59 63v28M403 210h20m-10-10v20" />
+  </svg>
+  <h1><span>Внимание</span> на экран</h1>
+  <button id="openPin">Снять по PIN</button>
+  <form hidden>
+    <input
+      aria-label="PIN педагога"
+      type="password"
+      maxlength="10"
+      inputmode="numeric"
+      pattern="[0-9]{6,10}"
+      required
+      autocomplete="off"
+      placeholder="PIN педагога"
+    />
+    <button>Снять</button>
+  </form>
+  <output></output>
+  <script>
+    const form = document.querySelector("form"),
+      pin = document.querySelector("input"),
+      openPin = document.querySelector("#openPin");
+    openPin.onclick = () => {
+      openPin.hidden = true;
+      form.hidden = false;
+      pin.focus();
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      window.ipc.postMessage(pin.value);
+      pin.value = "";
+    };
+    window.failed = (text) => {
+      document.querySelector("output").textContent = text;
+      pin.focus();
+    };
+  </script>
+</html>
