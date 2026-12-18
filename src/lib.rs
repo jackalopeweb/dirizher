@@ -1,3 +1,4 @@
+mod choose;
 mod dpapi;
 #[cfg(target_env = "gnu")]
 mod loader;
@@ -6,6 +7,7 @@ mod net;
 mod preferences;
 mod spec;
 mod store;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod tray;
@@ -35,8 +37,8 @@ pub enum Role {
     Student,
 }
 
-pub fn launch(role: Role) {
-    if let Err(e) = run(role) {
+pub fn launch() {
+    if let Err(e) = choose::choose().and_then(run) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
         let msg: Vec<u16> = format!("{e:#}\0").encode_utf16().collect();
         let title: Vec<u16> = "Дирижёр\0".encode_utf16().collect();

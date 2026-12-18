@@ -1,17 +1,13 @@
 [package]
 name = "dirizher"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 publish = false
-default-run = "teacher"
+default-run = "dirizher"
 
 [[bin]]
-name = "teacher"
-path = "src/bin/teacher.rs"
-
-[[bin]]
-name = "student"
-path = "src/bin/student.rs"
+name = "dirizher"
+path = "src/main.rs"
 
 [[bin]]
 name = "publisher"
@@ -37,7 +33,7 @@ argon2 = "0.5"
 subtle = "2"
 tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
 wry = { version = "0.58", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Security"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_ToolHelp","Win32_System_RemoteDesktop","Win32_Foundation", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Security"] }
 
 [dev-dependencies]
 tempfile = "3"

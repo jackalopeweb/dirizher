@@ -167,6 +167,7 @@ fn serve(shared: &Shared, socket: TcpStream, ip: Ipv4Addr) -> Result<()> {
         s.serial += 1;
         let session = s.serial;
         let peer = Peer {
+            tasks: None,
             v2: version.is_some(),
             version,
             transfer: String::new(),
@@ -229,6 +230,11 @@ fn teacher_session(
                     } else {
                         sent_pin = verifier.clone();
                         Message::Accepted {
+                            tasks: p
+                                .version
+                                .as_deref()
+                                .filter(|v| !updates::older(v, "0.4.0"))
+                                .map(|_| true),
                             name: teacher.clone(),
                             verifier,
                         }
@@ -284,10 +290,23 @@ fn teacher_session(
             return Ok(());
         }
         accepted = !matches!(decision, Message::Waiting);
-        ensure!(matches!(ch.recv()?, Message::Ping), "Ожидался сигнал связи");
+        let report = match ch.recv()? {
+            Message::Ping => None,
+            Message::Tasks { names }
+                if accepted
+                    && names.len() <= 512
+                    && names.iter().all(|n| crate::tasks::valid(n)) =>
+            {
+                Some(names)
+            }
+            _ => anyhow::bail!("Ожидался сигнал связи"),
+        };
         let mut s = shared.lock().unwrap();
         if let Some(p) = s.peers.get_mut(id).filter(|p| p.session == session) {
             p.online = accepted;
+            if let Some(names) = report {
+                p.tasks = Some(names);
+            }
             p.seen = Instant::now();
         }
     }
@@ -344,6 +363,7 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
                 let ip = *addr.ip();
                 if !seen.iter().any(|p: &Peer| p.ip == ip && p.id == offer.id) {
                     seen.push(Peer {
+                        tasks: None,
                         version: None,
                         transfer: String::new(),
                         v2: offer.upgrade == Some(2),
@@ -432,6 +452,8 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
     };
     let mut ch = Channel::connect(socket, &profile, Some(&peer.id))?;
     let mut enrolled = profile.trusted.contains_key(&peer.id);
+    let mut reporting = false;
+    let mut last_report = None::<Instant>;
     if peer.v2 {
         ch.send(&Message::HelloV2 {
             name,
@@ -483,7 +505,12 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
             s.error.clear();
             match response {
                 Message::Waiting if !enrolled => peer.code = Some(ch.code.clone()),
-                Message::Accepted { name, verifier } => {
+                Message::Accepted {
+                    name,
+                    verifier,
+                    tasks,
+                } => {
+                    reporting = tasks == Some(true);
                     let name = wire::name(&name)?;
                     if !enrolled {
                         s.trust(&peer.id, &name)?;
@@ -520,7 +547,16 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                 Duration::from_millis(500)
             }
         };
-        ch.send(&Message::Ping)?;
+        if reporting && peer.online && last_report.is_none_or(|t| t.elapsed() >= SECOND * 4) {
+            let names = crate::tasks::list();
+            if shared.lock().unwrap().selected.as_ref() != Some(&peer.id) {
+                return Ok(());
+            }
+            ch.send(&Message::Tasks { names })?;
+            last_report = Some(Instant::now());
+        } else {
+            ch.send(&Message::Ping)?;
+        }
         sleep(interval);
     }
 }

@@ -14,6 +14,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Profile {
     #[serde(default)]
+    pub restrictions: BTreeMap<String, std::collections::BTreeSet<String>>,
+    #[serde(default)]
     pub startup: Option<bool>,
     #[serde(default)]
     pub pin_verifier: Option<String>,
@@ -45,6 +47,7 @@ impl Profile {
         }
         let pair = wire::builder()?.generate_keypair()?;
         let profile = Self {
+            restrictions: Default::default(),
             startup: None,
             pin_verifier: None,
             public: pair.public.as_slice().try_into()?,

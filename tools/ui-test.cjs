@@ -10,12 +10,15 @@ const profile = fs.mkdtempSync(path.join(output, "run-"));
 const sessions = [];
 const dist = process.argv[2] || path.resolve(__dirname, "..", "dist");
 async function start(role, port) {
+  const home = path.join(profile, role);
+  fs.mkdirSync(path.join(home, "Dirizher"), { recursive: true });
+  fs.writeFileSync(path.join(home, "Dirizher", "role.txt"), role);
   const file = path.resolve(dist, role, role + ".exe");
   const proc = spawn(file, [], {
     windowsHide: true,
     env: {
       ...process.env,
-      LOCALAPPDATA: profile,
+      LOCALAPPDATA: home,
       APPDATA: profile,
       COMPUTERNAME: role === "teacher" ? "TEACHER-01" : "STUDENT-08",
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
@@ -44,14 +47,14 @@ async function start(role, port) {
     throw e;
   });
   console.log("Opened", role);
-  if(port!==19653){
-    await page.waitForSelector('form[data-mode=save]');
-    if(role==="teacher"){
-      await page.fill('[name=new_pin]','398712');
-      await page.fill('[name=repeat]','398712');
+  if (port !== 19653) {
+    await page.waitForSelector("form[data-mode=save]");
+    if (role === "teacher") {
+      await page.fill("[name=new_pin]", "398712");
+      await page.fill("[name=repeat]", "398712");
     }
-    await page.click('dialog button[type=submit]');
-    await page.waitForSelector('dialog',{state:'hidden'});
+    await page.click("dialog button[type=submit]");
+    await page.waitForSelector("dialog", { state: "hidden" });
   }
   return { page, proc };
 }
@@ -100,19 +103,28 @@ async function shot(page, name) {
   console.log("both applications connected");
   await shot(t, "teacher-online");
   await shot(s, "student-online");
-  await s.click('[data-win=close]');
+  await t.click("[data-rename]");
+  await t.fill("input[name=alias]", "Парта 12");
+  await t.click("button[data-alias]");
+  await t.getByText("Парта 12", { exact: false }).first().waitFor();
+  await t.click("[data-tasks]");
+  await t.locator("[data-exe]").first().click();
+  await t.click("#saved");
+  await t.waitForSelector(".marked");
+  await t.click("dialog [data-dismiss]");
+  await s.click("[data-win=close]");
   await wait(350);
-  await s.evaluate(()=>window.ipc.postMessage("tray:exit"));
-  await s.fill('[name=current]','111111');
-  await s.click('dialog button[type=submit]');
-  await s.getByText('Неверный PIN').waitFor();
-  await s.click('[data-dismiss]');
-  await t.click('[data-settings]');
-  await t.fill('[name=current]','398712');
-  await t.fill('[name=new_pin]','508124');
-  await t.fill('[name=repeat]','508124');
-  await t.click('dialog button[type=submit]');
-  await t.waitForSelector('dialog',{state:'hidden'});
+  await s.evaluate(() => window.ipc.postMessage("tray:exit"));
+  await s.fill("[name=current]", "111111");
+  await s.click("dialog button[type=submit]");
+  await s.getByText("Неверный PIN").waitFor();
+  await s.click("[data-dismiss]");
+  await t.click("[data-settings]");
+  await t.fill("[name=current]", "398712");
+  await t.fill("[name=new_pin]", "508124");
+  await t.fill("[name=repeat]", "508124");
+  await t.click("dialog button[type=submit]");
+  await t.waitForSelector("dialog", { state: "hidden" });
   await wait(3000);
   await t.click("[data-filter=off]");
   await t.getByText("Все компьютеры в сети").waitFor();
@@ -126,20 +138,26 @@ async function shot(page, name) {
   await t.waitForSelector(".online", { timeout: 15000 });
   await s.getByText("Подключено", { exact: true }).waitFor();
   console.log("automatic reconnect PASS");
+  await t.locator("[data-rename]").filter({ hasText: "Парта 12" }).waitFor();
+  await t.click("[data-tasks]");
+  await t.click("#saved");
+  await t.click(".marked");
+  await t.getByText("Список пуст").waitFor();
+  await t.click("dialog [data-dismiss]");
   await t.click("[data-forget]");
   await t.click("[data-confirm]");
   await t.getByText("Подключи первый компьютер").waitFor();
   await s.getByText(/удалил привязку/).waitFor({ timeout: 12500 });
   console.log("revocation PASS");
-  await s.click('[data-exit]');
-  await s.fill('[name=current]','398712');
-  await s.click('dialog button[type=submit]');
-  await s.getByText('Неверный PIN').waitFor();
-  await s.fill('[name=current]','508124');
-  await s.click('dialog button[type=submit]');
+  await s.click("[data-exit]");
+  await s.fill("[name=current]", "398712");
+  await s.click("dialog button[type=submit]");
+  await s.getByText("Неверный PIN").waitFor();
+  await s.fill("[name=current]", "508124");
+  await s.click("dialog button[type=submit]");
   await wait(1500);
-  if(ss.proc.exitCode!==0)throw Error('PIN exit failed');
-  console.log('PIN rotation and offline exit PASS');
+  if (ss.proc.exitCode !== 0) throw Error("PIN exit failed");
+  console.log("PIN rotation and offline exit PASS");
 })()
   .catch((err) => {
     console.error(err);

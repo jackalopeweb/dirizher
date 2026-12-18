@@ -159,10 +159,10 @@ button {
 }
 button:hover {
   filter: brightness(0.95);
-  transform: translateY(-1px);
+  transform: scale(1.035);
 }
 button:active {
-  transform: translateY(1px);
+  transform: scale(0.98);
 }
 :focus-visible {
   outline: 3px solid #6866cc;
@@ -787,4 +787,65 @@ main header {
   .student .board {
     min-height: calc(100vh - 120px);
   }
+}
+.card .rename {
+  padding: 0;
+  min-height: 26px;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  transform-origin: left center;
+}
+.rename span {
+  font-size: 17px;
+  color: #686986;
+}
+.task-open {
+  width: 100%;
+  margin-top: 14px;
+  background: #ededff;
+  min-height: 36px;
+}
+.tasks {
+  width: min(510px, 94vw);
+  max-height: 92vh;
+}
+.tasks .row {
+  margin: 12px 0;
+}
+.tasks h2 {
+  margin: 0;
+}
+#taskList {
+  height: min(340px, 43vh);
+  overflow: auto;
+  margin-top: 8px;
+}
+.taskline {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 9px 5px 9px 1px;
+  border-bottom: 1px solid #eee;
+  gap: 8px;
+}
+.taskline span {
+  overflow-wrap: anywhere;
+}
+.taskline em {
+  background: var(--yellow);
+  padding: 3px 6px;
+  border-radius: 10px;
+  font: 12px "Segoe UI";
+}
+.taskline button {
+  background: #ededff;
+  min-height: 32px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.taskline button.marked {
+  background: #ffe5da;
 }

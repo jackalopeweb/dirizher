@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-const MAX_FRAME: usize = 2048;
+const MAX_FRAME: usize = 32768;
 const SUITE: &str = "Noise_IK_25519_ChaChaPoly_SHA256";
 
 pub fn builder<'a>() -> Result<Builder<'a>> {
@@ -50,6 +50,8 @@ pub enum Message {
     Failed,
     Waiting,
     Accepted {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tasks: Option<bool>,
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         verifier: Option<String>,
@@ -59,6 +61,9 @@ pub enum Message {
     },
     Refused,
     Ping,
+    Tasks {
+        names: Vec<String>,
+    },
     Pong,
 }
 

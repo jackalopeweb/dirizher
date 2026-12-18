@@ -76,7 +76,7 @@ function info(s) {
 }
 function teacher(s) {
   const peers = Object.values(s.peers);
-  const known = Object.entries(s.trusted).map(([id, name]) => ({ id, name, ...s.peers[id] }));
+  const known = Object.entries(s.trusted).map(([id, name]) => ({ id, ...s.peers[id], name }));
   const pending = peers.filter((p) => p.code && s.seconds);
   const count = known.filter((p) => p.online).length;
   const items = known.filter((p) => filter === "all" || (filter === "on" ? p.online : !p.online));
@@ -109,9 +109,10 @@ function teacher(s) {
         (p) => `<article class="card ${p.online ? "online" : ""}">
       <div class="between"><span class="circle">${icon("pc", 23)}</span>${status(p.online)}
       <button class="round" title="Удалить привязку" aria-label="Удалить привязку" data-forget="${p.id}">${icon("unlink", 16)}</button></div>
-      <h3>${esc(p.name)}</h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p>
+      <h3><button class="rename" title="Переименовать" data-rename="${p.id}">${esc(p.name)} <span>✎</span></button></h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p>
       <small>${p.online ? (p.version ? "v" + esc(p.version) : "v0.1 · Обнови вручную") : s.updates.scheduled ? "Проверю версию при подключении" : ""}</small>
-      ${p.transfer ? `<p class="transfer">${esc(p.transfer)}</p>` : ""}</article>`,
+      ${p.transfer ? `<p class="transfer">${esc(p.transfer)}</p>` : ""}
+      <button class="task-open" data-tasks="${p.id}">Задачи ${p.tasks ? "· " + p.tasks.length : ""} ${icon("arrow", 16)}</button></article>`,
       )
       .join("")}</div>`;
   } else if (!pending.length) {
@@ -135,7 +136,7 @@ function student(s) {
     body = "";
   if (online) {
     title = "Подключено";
-    body = `<p>Педагог · ${esc(peer.name)}<br>${esc(peer.ip)}</p><span class="status">${icon("lock", 15)}Связь зашифрована</span>`;
+    body = `<p>Педагог · ${esc(peer.name)}<br>${esc(peer.ip)}</p><span class="status">${icon("lock", 15)}Связь зашифрована</span><small>Педагогу видны имена запущенных программ</small>`;
   } else if (peer?.code) {
     title = "Проверь код";
     body = `<div class="code">${code(peer.code)}</div><p>Если цифры совпадают, подтверди подключение на компьютере педагога.</p>`;
@@ -196,7 +197,7 @@ function preferences(mode = "save") {
       : "Связь с педагогом прервётся до следующего запуска."
     : teacher
       ? "Задай один PIN для класса. Он понадобится для выхода и смены настроек на учебных ПК."
-      : "Крестик сворачивает окно в трей. Открыть его можно через значок рядом с часами.";
+      : "При подключении педагог видит имена запущенных программ. Крестик сворачивает окно в трей.";
   const startup = settings
     ? `<label class="startup"><input name="startup" type="checkbox" ${state.startup !== false ? "checked" : ""}><span>Запускать при входе в Windows<small>${teacher ? "Открывать окно педагога" : "Показывать только значок в трее"}</small></span></label>`
     : "";
@@ -264,9 +265,62 @@ dialog.addEventListener("close", () => {
 dialog.addEventListener("cancel", (e) => {
   if (state.startup === null && dialog.querySelector("[data-mode=save]")) e.preventDefault();
 });
+const recent = new Map();
+function updateRecent(old, s) {
+  for (const [id, p] of Object.entries(s.peers)) {
+    const prev = old?.peers[id]?.tasks;
+    if (!p.tasks || !prev) continue;
+    for (const exe of p.tasks) if (!prev.includes(exe)) recent.set(id + exe, Date.now() + 20000);
+  }
+  for (const [k, v] of recent) if (v < Date.now()) recent.delete(k);
+}
+function listTasks() {
+  const id = dialog.dataset.pc;
+  if (!id || !dialog.open) return;
+  const p = state.peers[id],
+    saved = state.restrictions[id] || [];
+  const active = p?.online ? p.tasks : null;
+  const blocked = dialog.dataset.tab === "saved";
+  const filter = byId("taskSearch").value.toLowerCase();
+  const entries = (blocked ? saved : [...(active || [])]).filter((x) =>
+    x.toLowerCase().includes(filter),
+  );
+  const fresh = (x) => recent.get(id + x) > Date.now();
+  if (!blocked) entries.sort((a, b) => Number(fresh(b)) - Number(fresh(a)));
+  byId("running").textContent = "Активные · " + (active?.length ?? "—");
+  byId("saved").textContent = "Запреты · " + saved.length;
+  byId("running").classList.toggle("dark", !blocked);
+  byId("saved").classList.toggle("dark", blocked);
+  byId("taskNote").hidden = !blocked;
+  byId("taskList").innerHTML =
+    entries
+      .map(
+        (exe) =>
+          `<div class="taskline"><span>${esc(exe)} ${!blocked && fresh(exe) ? "<em>Новая</em>" : ""}</span><button data-exe="${esc(exe)}" class="${saved.includes(exe) ? "marked" : ""}" title="${saved.includes(exe) ? "Убрать из списка" : "Добавить в запреты"}">${saved.includes(exe) ? "Убрать" : "+ В запреты"}</button></div>`,
+      )
+      .join("") ||
+    `<p>${!blocked && !active ? (p?.online ? "Ожидаю данные" : "Нет связи") : "Список пуст"}</p>`;
+}
+function showTasks(id) {
+  dialog.className = "tasks";
+  dialog.dataset.pc = id;
+  dialog.dataset.tab = "running";
+  dialog.innerHTML = `<div class="between"><h2>${esc(state.trusted[id])}</h2><button class="round" data-dismiss>${icon("close")}</button></div>
+ <div class="row"><button id="running" data-tab="running"></button><button id="saved" data-tab="saved"></button></div>
+ <input id="taskSearch" placeholder="Поиск по EXE" autocomplete="off">
+ <small id="taskNote">Список сохранён. Блокировка пока не применяется.</small><section id="taskList"></section>`;
+  dialog.showModal();
+  byId("taskSearch").oninput = listTasks;
+  listTasks();
+}
+dialog.addEventListener("close", () => {
+  delete dialog.dataset.pc;
+});
 function paint(s, force = false) {
+  updateRecent(state, s);
   caption.firstChild.textContent = s.role === "teacher" ? "Дирижёр  ·  Педагог" : "Дирижёр  ·  Ученик";
   state = s;
+  if (dialog.dataset.pc) listTasks();
   const page = JSON.stringify({ ...s, seconds: !!s.seconds });
   if (!force && page === lastPage) {
     if (byId("time")) byId("time").textContent = clock(s.seconds);
@@ -304,6 +358,15 @@ document.addEventListener("click", (event) => {
   const b = event.target.closest("button");
   if (!b) return;
   const d = b.dataset;
+  if (d.tasks) showTasks(d.tasks);
+  if (d.tab) {
+    dialog.dataset.tab = d.tab;
+    listTasks();
+  }
+  if (d.exe) {
+    const id = dialog.dataset.pc;
+    send("restrict", { id, exe: d.exe, add: !(state.restrictions[id] || []).includes(d.exe) });
+  }
   if ("settings" in d) preferences();
   if ("disconnect" in d) preferences("disconnect");
   if ("exit" in d) preferences("exit");
@@ -323,6 +386,15 @@ document.addEventListener("click", (event) => {
   if (d.select) send("select", { id: d.select });
   if (d.approve || d.reject)
     send("decide", { id: d.approve || d.reject, session: Number(d.session), accept: !!d.approve });
+  if (d.rename) {
+    modal(
+      "Имя компьютера",
+      `<input name="alias" autofocus required maxlength="32" value="${esc(state.trusted[d.rename])}">`,
+      "Сохранить",
+      `class="dark" data-alias="${d.rename}"`,
+    );
+    dialog.querySelector("input").select();
+  }
   if (d.forget) {
     const who = esc(state.trusted[d.forget]);
     modal(
@@ -354,6 +426,8 @@ dialog.addEventListener("submit", (e) => {
     return;
   }
   const id = e.submitter?.dataset.confirm;
+  if (e.submitter?.dataset.alias)
+    send("rename", { id: e.submitter.dataset.alias, name: e.target.elements.alias.value.trim() });
   if (id) send("forget", { id });
   else if (e.target.elements.ip) send("address", { ip: e.target.elements.ip.value.trim() });
   dialog.close();

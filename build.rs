@@ -26,7 +26,8 @@ fn main() {
         env!("CARGO_PKG_VERSION_PATCH")
     );
     fs::copy("ui/dirizher.ico", out.join("dirizher.ico")).unwrap();
-    for bin in ["student", "teacher"] {
+    {
+        let bin = "dirizher";
         let rc = format!(
             r#"1 ICON "dirizher.ico"
 1 VERSIONINFO

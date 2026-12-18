@@ -63,15 +63,15 @@ foreach ($entry in $entries) {
         }
     }
 }
-$hashes = foreach ($role in @('teacher','student')) {
+$hashes = foreach ($role in @('teacher','student','dirizher')) {
     $folder = Join-Path $out $role
     New-Item -Path $folder -ItemType Directory -Force | Out-Null
     $exe = Join-Path $folder "$role.exe"
-    Copy-Item -LiteralPath "$release\$role.exe" -Destination $exe -Force
+    Copy-Item -LiteralPath "$release\dirizher.exe" -Destination $exe -Force
     $notice = Join-Path $folder 'THIRD-PARTY-NOTICES.txt'
     [IO.File]::WriteAllText($notice,$licenses.ToString())
     $files = @($exe,$notice)
-    $archive = "dirizher-$role-$version-win64.zip"
+    $archive = if ($role -eq 'dirizher') {"dirizher-$version-win64.zip"} else {"dirizher-$role-$version-win64.zip"}
     $dest = Join-Path $out $archive
     Compress-Archive -LiteralPath $files -DestinationPath $dest -Force
     "$((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant())  $archive"

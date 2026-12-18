@@ -11,6 +11,7 @@ pub type Shared = Arc<Mutex<Model>>;
 
 #[derive(Clone, Serialize)]
 pub struct Peer {
+    pub tasks: Option<Vec<String>>,
     pub id: String,
     pub name: String,
     pub ip: Ipv4Addr,
@@ -28,6 +29,15 @@ pub struct Peer {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Restrict {
+        id: String,
+        exe: String,
+        add: bool,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
     Open,
     Close,
     Select {
@@ -104,6 +114,7 @@ impl Model {
     pub fn snapshot(&self) -> String {
         let mut data = serde_json::to_value(self).expect("model is serializable");
         data["trusted"] = serde_json::json!(self.profile.trusted);
+        data["restrictions"] = serde_json::json!(self.profile.restrictions);
         data["startup"] = serde_json::json!(self.profile.startup);
         data["protected"] = serde_json::json!(self.profile.pin_verifier.is_some());
         data["seconds"] = serde_json::json!(
@@ -182,12 +193,41 @@ impl Model {
                 ensure!(self.profile.trusted.contains_key(&id), "ПК уже отключён");
                 let mut next = self.profile.clone();
                 next.trusted.remove(&id);
+                next.restrictions.remove(&id);
                 next.save(&self.dir)?;
                 self.profile = next;
                 self.peers.remove(&id);
                 if self.role == Role::Student {
                     self.selected = None;
                 }
+            }
+            (Role::Teacher, Restrict { id, exe, add }) => {
+                ensure!(
+                    self.profile.trusted.contains_key(&id) && crate::tasks::valid(&exe),
+                    "Недоступно"
+                );
+                let mut next = self.profile.clone();
+                let list = next.restrictions.entry(id.clone()).or_default();
+                if add {
+                    ensure!(
+                        self.peers
+                            .get(&id)
+                            .and_then(|p| p.tasks.as_ref())
+                            .is_some_and(|v| v.contains(&exe)),
+                        "Задача уже закрыта"
+                    );
+                    list.insert(exe);
+                } else {
+                    list.remove(&exe);
+                }
+                next.save(&self.dir)?;
+                self.profile = next;
+            }
+            (Role::Teacher, Rename { id, name }) => {
+                ensure!(self.profile.trusted.contains_key(&id), "Нет привязки");
+                let name = wire::name(&name)?;
+                ensure!(name.chars().count() <= 32, "Не больше 32 символов");
+                self.trust(&id, &name)?;
             }
             _ => bail!("Действие недоступно"),
         }
