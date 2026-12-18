@@ -60,6 +60,8 @@ pub enum Action {
 #[derive(Serialize)]
 pub struct Model {
     #[serde(skip)]
+    pub retired: bool,
+    #[serde(skip)]
     pub attempts: crate::preferences::Attempts,
     pub updates: crate::updates::Updates,
     pub role: Role,
@@ -105,6 +107,7 @@ impl Model {
             notice: String::new(),
             until: Instant::now(),
             serial: 0,
+            retired: false,
         };
         Ok(Arc::new(Mutex::new(m)))
     }

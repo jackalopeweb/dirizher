@@ -849,3 +849,163 @@ main header {
 .taskline button.marked {
   background: #ffe5da;
 }
+[hidden] {
+  display: none !important;
+}
+main {
+  padding: 0 14px 14px;
+}
+.side,
+.board {
+  border-radius: 16px;
+}
+.count,
+.details {
+  border-radius: 11px;
+}
+@media (min-width: 801px) {
+  .top,
+  .student .board {
+    min-height: calc(100vh - 119px);
+  }
+}
+#caption {
+  padding: 0 12px 0 21px;
+}
+#caption button {
+  border-radius: 14px;
+  min-height: 28px;
+  width: 39px;
+}
+.picker {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+.picker header {
+  height: 80px;
+  padding: 0 9px;
+  user-select: none;
+}
+.picker .round {
+  font-size: 22px;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  flex: 1;
+}
+.tile {
+  border-radius: 16px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 20px;
+  background: var(--yellow);
+}
+.tile[data-role="student"],
+.wash.student {
+  background: var(--violet);
+}
+.tile i,
+.tile b {
+  display: grid;
+  place-items: center;
+  background: white;
+  border-radius: 50%;
+  width: 76px;
+  height: 76px;
+}
+.tile b {
+  display: none;
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+}
+.tile[aria-pressed="true"] b {
+  display: grid;
+  background: var(--ink);
+  color: white;
+}
+.tile:hover {
+  transform: scale(1.018);
+}
+.preferences .tile {
+  min-height: 88px;
+  font-size: 15px;
+  gap: 5px;
+  padding: 9px;
+}
+.preferences .tile i {
+  width: 39px;
+  height: 39px;
+}
+.preferences .tile svg {
+  max-width: 22px;
+}
+dialog.preferences {
+  padding: 18px;
+  border-radius: 30px;
+}
+.preferences .startup {
+  padding: 10px 12px;
+  margin: 10px 0;
+  background: var(--paper);
+}
+.preferences .hint {
+  font-size: 13px;
+  margin: 10px 0;
+}
+.preferences .actions {
+  margin-top: 12px;
+}
+.wash {
+  position: fixed;
+  inset: 0;
+  background: var(--yellow);
+  z-index: 1000;
+}
+@media (max-width: 800px) {
+  .side {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+  }
+  .side .count {
+    display: flex;
+    gap: 0;
+    padding: 0 8px;
+    height: 38px;
+  }
+  .side .count h3,
+  .side .count .circle {
+    display: none;
+  }
+  .side .count .number,
+  .side .count .number span {
+    margin: 0;
+    font-size: 14px;
+    letter-spacing: 0;
+  }
+  .filters {
+    flex: 1;
+  }
+  .filters button {
+    white-space: nowrap;
+    gap: 4px;
+  }
+}
+@media (max-width: 540px) {
+  .filters button svg,
+  .filters button b {
+    display: none;
+  }
+}

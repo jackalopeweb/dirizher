@@ -61,7 +61,7 @@ pub fn sync_pin(model: &mut Model, value: &str) -> Result<()> {
     model.attempts = Attempts::default();
     Ok(())
 }
-fn check(model: &mut Model, pin: &str) -> Result<()> {
+pub fn check(model: &mut Model, pin: &str) -> Result<()> {
     let Some(value) = &model.profile.pin_verifier else {
         return Ok(());
     };
@@ -88,7 +88,7 @@ fn check(model: &mut Model, pin: &str) -> Result<()> {
     bail!("Неверный PIN")
 }
 
-fn link_path(role: Role) -> Result<PathBuf> {
+pub fn link_path(role: Role) -> Result<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("APPDATA").context("Не найдена папка пользователя")?)
         .join(r"Microsoft\Windows\Start Menu\Programs\Startup");
     let file = if role == Role::Teacher {
@@ -102,7 +102,7 @@ pub fn enabled(role: Role) -> bool {
     link_path(role).is_ok_and(|path| path.is_file())
 }
 
-fn change_shortcut(link: &Path, target: &Path, on: bool) -> Result<()> {
+pub fn change_shortcut(link: &Path, target: &Path, on: bool) -> Result<()> {
     // All Shell objects are confined to the COM apartment of this call.
     struct Apartment;
     impl Drop for Apartment {

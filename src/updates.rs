@@ -25,6 +25,8 @@ const MAX_MANIFEST: usize = 1600;
 pub struct Updates {
     pub info: String,
     pub busy: bool,
+    #[serde(skip)]
+    pub changing: bool,
     pub available: Option<String>,
     pub can_install: bool,
     pub scheduled: Option<String>,
@@ -232,6 +234,7 @@ pub fn request(shared: &Shared, job: Job) {
             return;
         }
         s.updates.busy = true;
+        s.updates.changing = matches!(job, Job::Class | Job::Teacher | Job::Stop);
         s.updates.info = match job {
             Job::Check | Job::Startup => "Проверяю GitHub…",
             Job::Teacher => "Скачиваю обновление педагога…",
@@ -245,6 +248,7 @@ pub fn request(shared: &Shared, job: Job) {
         let result = work(&shared, job);
         let mut s = shared.lock().unwrap();
         s.updates.busy = false;
+        s.updates.changing = false;
         s.updates.info = match result {
             Ok(text) => text,
             Err(e) => format!("Не удалось обновить. {e}"),

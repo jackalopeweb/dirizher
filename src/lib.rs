@@ -38,7 +38,7 @@ pub enum Role {
 }
 
 pub fn launch() {
-    if let Err(e) = choose::choose().and_then(run) {
+    if let Err(e) = run() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
         let msg: Vec<u16> = format!("{e:#}\0").encode_utf16().collect();
         let title: Vec<u16> = "Дирижёр\0".encode_utf16().collect();
@@ -54,49 +54,37 @@ pub fn launch() {
     }
 }
 
-fn run(role: Role) -> Result<()> {
+fn run() -> Result<()> {
     let updated = std::env::args_os().nth(1).is_some_and(|s| s == "--updated");
     if updated {
         std::thread::sleep(std::time::Duration::from_millis(650));
     }
-    let (subdir, title, w, h) = match role {
-        Role::Teacher => ("teacher", "Дирижёр · Педагог", 1030., 700.),
-        Role::Student => ("student", "Дирижёр · Ученик", 560., 660.),
-    };
-    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Нет папки LocalAppData")?)
-        .join("Dirizher")
-        .join(subdir);
-    std::fs::create_dir_all(&dir)?;
-    let guard = std::fs::File::create(dir.join("app.lock"))?;
-    let mut retries = if updated { 40 } else { 0 };
-    while let Err(e) = guard.try_lock() {
-        if retries == 0 {
-            return Err(e).context("Это приложение уже открыто");
-        }
-        retries -= 1;
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into());
+    let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Нет LocalAppData")?)
+        .join("Dirizher");
+    std::fs::create_dir_all(&base)?;
     #[cfg(target_env = "gnu")]
-    loader::prepare(&dir)?;
-    let shared = Model::new(dir.clone(), role, name)?;
-    let configured = {
-        let mut m = shared.lock().unwrap();
-        if m.profile.startup.is_some() {
-            m.profile.startup = Some(preferences::enabled(role));
-            true
-        } else {
-            false
-        }
-    };
-    let startup = std::env::args_os().nth(1).is_some_and(|s| s == "--startup");
-    let in_tray = role == Role::Student && configured && (startup || updated);
-    net::start(shared.clone(), net::Network::default())?;
-    if role == Role::Teacher {
-        updates::request(&shared, updates::Job::Startup);
-    }
-
+    loader::prepare(&base)?;
+    let role = choose::remembered(&base)?;
     let events = EventLoopBuilder::<String>::with_user_event().build();
+    let sender = events.create_proxy();
+    let mut active = role
+        .map(|r| choose::Session::open(&base, r, sender.clone(), updated))
+        .transpose()?;
+    if let Some(session) = &active {
+        session.begin();
+    }
+    let configured = active
+        .as_ref()
+        .is_some_and(|s| s.shared.lock().unwrap().profile.startup.is_some());
+    let in_tray = role == Some(Role::Student)
+        && configured
+        && (updated || std::env::args_os().nth(1).is_some_and(|s| s == "--startup"));
+    let title = role.map_or("Дирижёр", Role::title);
+    let (w, h) = match role {
+        Some(Role::Teacher) => (1030., 700.),
+        Some(Role::Student) => (560., 660.),
+        None => (510., 330.),
+    };
     let window = WindowBuilder::new()
         .with_title(title)
         .with_decorations(false)
@@ -104,30 +92,32 @@ fn run(role: Role) -> Result<()> {
         .with_visible(!in_tray)
         .with_window_icon(Icon::from_resource(1, None).ok())
         .with_taskbar_icon(Icon::from_resource(1, None).ok())
-        .with_min_inner_size(LogicalSize::new(410., 470.))
+        .with_min_inner_size(LogicalSize::new(
+            410.,
+            if role.is_none() { 290. } else { 470. },
+        ))
         .with_inner_size(LogicalSize::new(w, h))
         .build(&events)?;
     let html = include_str!("../ui/index.html")
         .replace("/*theme*/", include_str!("../ui/style.css"))
         .replace("/*app*/", include_str!("../ui/app.js"));
     let proxy = events.create_proxy();
-    let mut tray = if role == Role::Student {
-        let icon =
-            tray::StudentTray::new(proxy.clone()).context("Не удалось создать значок в трее")?;
-        let timer = proxy.clone();
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(std::time::Duration::from_secs(2));
-                if timer.send_event("tray:tick".into()).is_err() {
-                    break;
-                }
+    choose::corners(&window);
+    let mut bounds = (
+        window.outer_size(),
+        window.is_maximized(),
+        window.scale_factor(),
+    );
+    let timer = proxy.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if timer.send_event("tray:tick".into()).is_err() {
+                break;
             }
-        });
-        Some(icon)
-    } else {
-        None
-    };
-    let mut context = WebContext::new(Some(dir.join("view")));
+        }
+    });
+    let mut context = WebContext::new(Some(base.join("ui-v41")));
     let first_page = std::cell::Cell::new(true);
     let view = WebViewBuilder::new_with_web_context(&mut context)
         .with_html(html)
@@ -147,14 +137,28 @@ fn run(role: Role) -> Result<()> {
         )?;
     let mut last = String::new();
     events.run(move |event, _, control| {
-        let _keep_alive = (&window, &guard, &context);
+        let _keep_alive = (&window, &context);
         *control = ControlFlow::Wait;
         match event {
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. },
+                ..
+            } => {
+                let now = (
+                    window.outer_size(),
+                    window.is_maximized(),
+                    window.scale_factor(),
+                );
+                if now != bounds {
+                    bounds = now;
+                    choose::corners(&window);
+                }
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if tray.is_some() {
+                if active.as_ref().is_some_and(|s| s.tray.is_some()) {
                     window.set_visible(false);
                     let _ = view.evaluate_script("window.clearPrivateFields?.()");
                 } else {
@@ -176,7 +180,7 @@ fn run(role: Role) -> Result<()> {
                         return;
                     }
                     "win:close" => {
-                        if tray.is_some() {
+                        if active.as_ref().is_some_and(|s| s.tray.is_some()) {
                             window.set_visible(false);
                             let _ = view.evaluate_script("window.clearPrivateFields?.()");
                         } else {
@@ -186,7 +190,36 @@ fn run(role: Role) -> Result<()> {
                     }
                     _ => {}
                 }
-                if let Some(tray) = tray.as_mut() {
+                if let Some(raw) = input.strip_prefix("choose:") {
+                    match serde_json::from_str(raw)
+                        .context("Неверная роль")
+                        .and_then(|req| choose::activate(&base, &mut active, sender.clone(), req))
+                    {
+                        Ok(_) => {
+                            last = active.as_ref().unwrap().shared.lock().unwrap().snapshot();
+                            let _ = view.evaluate_script(&format!("window.roleReady({last})"));
+                        }
+                        Err(e) => {
+                            let _ = view.evaluate_script(&format!(
+                                "window.roleError({})",
+                                serde_json::json!(e.to_string())
+                            ));
+                        }
+                    }
+                    return;
+                }
+                let Some(session) = active.as_mut() else {
+                    if input == "ready" {
+                        let _ = view.evaluate_script("window.showPicker()");
+                    }
+                    return;
+                };
+                let shared = &session.shared;
+                if input == "role:fit" {
+                    choose::fit(&window, shared.lock().unwrap().role);
+                    return;
+                }
+                if let Some(tray) = session.tray.as_mut() {
                     tray.refresh(&shared.lock().unwrap());
                     if input == "tray:tick" {
                         return;
@@ -207,10 +240,10 @@ fn run(role: Role) -> Result<()> {
                     }
                 }
                 match input.as_str() {
-                    "updates:check" => updates::request(&shared, updates::Job::Check),
-                    "updates:teacher" => updates::request(&shared, updates::Job::Teacher),
-                    "updates:class" => updates::request(&shared, updates::Job::Class),
-                    "updates:stop" => updates::request(&shared, updates::Job::Stop),
+                    "updates:check" => updates::request(shared, updates::Job::Check),
+                    "updates:teacher" => updates::request(shared, updates::Job::Teacher),
+                    "updates:class" => updates::request(shared, updates::Job::Class),
+                    "updates:stop" => updates::request(shared, updates::Job::Stop),
                     _ => {}
                 }
                 let mut m = shared.lock().unwrap();

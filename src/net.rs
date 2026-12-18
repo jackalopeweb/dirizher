@@ -80,11 +80,13 @@ pub fn start(shared: Shared, net: Network) -> Result<()> {
             .context("Не удалось открыть TCP. Возможно, педагог уже запущен.")?;
         let udp =
             UdpSocket::bind((net.bind, net.port)).context("Не удалось открыть UDP для поиска")?;
+        tcp.set_nonblocking(true)?;
+        udp.set_read_timeout(Some(Duration::from_millis(120)))?;
         let model = shared.clone();
         spawn(move || advertise(model, udp));
         let model = shared.clone();
         spawn(move || {
-            loop {
+            while !model.lock().unwrap().retired {
                 let addresses = interfaces().0;
                 model.lock().unwrap().addresses = addresses;
                 sleep(SECOND * 4);
@@ -99,7 +101,7 @@ pub fn start(shared: Shared, net: Network) -> Result<()> {
 
 fn advertise(shared: Shared, socket: UdpSocket) {
     let mut buf = [0; 512];
-    loop {
+    while !shared.lock().unwrap().retired {
         let Ok((n, SocketAddr::V4(addr))) = socket.recv_from(&mut buf) else {
             sleep(Duration::from_millis(40));
             continue;
@@ -122,12 +124,15 @@ fn advertise(shared: Shared, socket: UdpSocket) {
 
 fn listen(shared: Shared, tcp: TcpListener) {
     let active = Arc::new(AtomicUsize::new(0));
-    loop {
+    while !shared.lock().unwrap().retired {
         let Ok((socket, SocketAddr::V4(addr))) = tcp.accept() else {
-            sleep(Duration::from_millis(100));
+            sleep(Duration::from_millis(45));
             continue;
         };
-        if !local(*addr.ip()) || active.load(Ordering::Relaxed) >= 64 {
+        if socket.set_nonblocking(false).is_err()
+            || !local(*addr.ip())
+            || active.load(Ordering::Relaxed) >= 64
+        {
             continue;
         }
         let shared = shared.clone();
@@ -203,6 +208,9 @@ fn teacher_session(
     loop {
         let decision = {
             let s = shared.lock().unwrap();
+            if s.retired {
+                return Ok(());
+            }
             match s.peers.get(id) {
                 Some(p) if p.session == session && p.code.is_some() && s.open() => Message::Waiting,
                 Some(p)
@@ -393,7 +401,7 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
 }
 
 fn student_loop(shared: Shared, net: Network) {
-    loop {
+    while !shared.lock().unwrap().retired {
         match discover(&shared, &net) {
             Err(e) => shared.lock().unwrap().error = e.to_string(),
             Ok(candidates) => {
@@ -465,6 +473,9 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
     }
     loop {
         let response = ch.recv()?;
+        if shared.lock().unwrap().retired {
+            return Ok(());
+        }
         if let Message::Update { manifest } = response {
             ensure!(
                 peer.online && enrolled && peer.v2,
@@ -472,7 +483,9 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
             );
             let trusted = || {
                 let s = shared.lock().unwrap();
-                s.selected.as_ref() == Some(&peer.id) && s.profile.trusted.contains_key(&peer.id)
+                !s.retired
+                    && s.selected.as_ref() == Some(&peer.id)
+                    && s.profile.trusted.contains_key(&peer.id)
             };
             ensure!(trusted(), "Педагог отключён");
             if let Err(e) = updates::require_upgrade(&manifest) {
@@ -480,8 +493,14 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                 ch.send(&Message::Failed)?;
                 continue;
             }
-            shared.lock().unwrap().updates.info =
-                format!("Получаю версию {} от педагога…", manifest.release.version);
+            {
+                let mut m = shared.lock().unwrap();
+                if m.retired {
+                    return Ok(());
+                }
+                m.updates.info =
+                    format!("Получаю версию {} от педагога…", manifest.release.version);
+            }
             ch.send(&Message::Ready)?;
             let zip = ch.recv_package(manifest.release.student.size)?;
             ensure!(trusted(), "Педагог отключён");
@@ -499,7 +518,7 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
         }
         let interval = {
             let mut s = shared.lock().unwrap();
-            if s.selected.as_ref() != Some(&peer.id) {
+            if s.retired || s.selected.as_ref() != Some(&peer.id) {
                 return Ok(());
             }
             s.error.clear();

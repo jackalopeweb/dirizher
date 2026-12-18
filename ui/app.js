@@ -196,12 +196,12 @@ function preferences(mode = "save") {
       ? "Для повторного подключения нужно будет снова сверить код."
       : "Связь с педагогом прервётся до следующего запуска."
     : teacher
-      ? "Задай один PIN для класса. Он понадобится для выхода и смены настроек на учебных ПК."
+      ? "PIN для выхода и смены настроек на ПК класса."
       : "При подключении педагог видит имена запущенных программ. Крестик сворачивает окно в трей.";
   const startup = settings
     ? `<label class="startup"><input name="startup" type="checkbox" ${state.startup !== false ? "checked" : ""}><span>Запускать при входе в Windows<small>${teacher ? "Открывать окно педагога" : "Показывать только значок в трее"}</small></span></label>`
     : "";
-  const current = locked ? pinField("current", teacher ? "Текущий PIN" : "PIN педагога") : "";
+  const current = state.protected ? pinField("current", teacher ? "Текущий PIN" : "PIN педагога") : "";
   const change =
     settings && teacher
       ? pinField("new_pin", locked ? "Новый PIN · если хочешь сменить" : "PIN педагога", !locked) +
@@ -214,12 +214,13 @@ function preferences(mode = "save") {
   const label = settings ? "Сохранить" : mode === "disconnect" ? "Отключиться" : "Выйти";
   dialog.className = "preferences";
   dialog.innerHTML = `<form data-mode="${mode}" autocomplete="off">
-    <h2>${title}</h2><p>${prompt}</p>${startup}${current}${change}${extra}
+    ${settings ? tiles(state.role) : `<h2>${title}</h2>`}<p class="hint">${prompt}</p>${startup}${current}${change}${extra}
     <p id="prefError" role="alert"></p>
     <div class="actions">${!first || !settings ? '<button type="button" class="light" data-dismiss>Отмена</button>' : ""}
     <button type="submit" class="${settings ? "dark" : "danger"}">${label}</button></div></form>`;
   if (!dialog.open) dialog.showModal();
-  dialog.querySelector("input[type=password]")?.focus();
+  if (settings) pick(dialog.querySelector("[aria-pressed=true]"));
+  dialog.querySelector("input[type=password]:enabled")?.focus();
 }
 function submitPreferences(form) {
   const operation = form.dataset.mode;
@@ -227,6 +228,10 @@ function submitPreferences(form) {
   const data = { operation, current: fields.current?.value || "" };
   if (operation === "save") {
     data.startup = fields.startup.checked;
+    if (form.dataset.role !== state.role) {
+      form.querySelector("[type=submit]").disabled = true;
+      return requestRole(form.dataset.role, data.current, data.startup);
+    }
     data.new_pin = fields.new_pin?.value || "";
     if (data.new_pin !== (fields.repeat?.value || "")) {
       byId("prefError").textContent = "Коды не совпадают";
@@ -316,7 +321,7 @@ function showTasks(id) {
 dialog.addEventListener("close", () => {
   delete dialog.dataset.pc;
 });
-function paint(s, force = false) {
+function renderPage(s, force = false) {
   updateRecent(state, s);
   caption.firstChild.textContent = s.role === "teacher" ? "Дирижёр  ·  Педагог" : "Дирижёр  ·  Ученик";
   state = s;
@@ -344,7 +349,7 @@ function paint(s, force = false) {
     root.innerHTML = markup;
     previous = markup;
   }
-  if (s.startup === null && !welcomeShown) {
+  if (s.startup === null && !pending && !welcomeShown) {
     welcomeShown = true;
     preferences();
   }
@@ -357,11 +362,14 @@ function modal(title, content, button = "", extra = "") {
 document.addEventListener("click", (event) => {
   const b = event.target.closest("button");
   if (!b) return;
+  if (pending) return;
   const d = b.dataset;
+  if (d.role) return pick(b);
   if (d.tasks) showTasks(d.tasks);
   if (d.tab) {
     dialog.dataset.tab = d.tab;
     listTasks();
+    enter(byId("taskList"));
   }
   if (d.exe) {
     const id = dialog.dataset.pc;
@@ -380,8 +388,26 @@ document.addEventListener("click", (event) => {
   if ("dismiss" in d) dialog.close();
   if (d.action) send(d.action);
   if (d.filter) {
+    const positions = new Map(
+      [...root.querySelectorAll(".rename")].map((el) => [
+        el.dataset.rename,
+        el.getBoundingClientRect(),
+      ]),
+    );
     filter = d.filter;
-    paint(state, true);
+    renderPage(state, true);
+    enter(root.querySelector(".center"));
+    if (!reduced())
+      for (const el of root.querySelectorAll(".rename")) {
+        const old = positions.get(el.dataset.rename),
+          now = el.getBoundingClientRect();
+        if (old)
+          el.closest(".card").animate(
+            [{ transform: `translate(${old.x - now.x}px,${old.y - now.y}px)` }, { transform: "none" }],
+            { duration: 300, easing: "ease-out" },
+          );
+        else enter(el.closest(".card"));
+      }
   }
   if (d.select) send("select", { id: d.select });
   if (d.approve || d.reject)
@@ -432,6 +458,102 @@ dialog.addEventListener("submit", (e) => {
   else if (e.target.elements.ip) send("address", { ip: e.target.elements.ip.value.trim() });
   dialog.close();
 });
-window.paint = paint;
+let pending = null,
+  queued = null;
+const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+glyphs.cap = "M2 9l10-5 10 5-10 5zM5 11v6q7 5 14 0v-6M22 9v8";
+function tiles(selected) {
+  return `<div class="tiles">${["teacher", "student"].map((role) => `<button type="button" class="tile" data-role="${role}" aria-pressed="${role === selected}"><i>${icon(role === "teacher" ? "pc" : "cap", 32)}</i>${role === "teacher" ? "Педагог" : "Ученик"}<b>${icon("check", 15)}</b></button>`).join("")}</div>`;
+}
+window.showPicker = () => {
+  caption.hidden = true;
+  root.className = "picker";
+  root.innerHTML = `<header><div class="brand">${brand}Дирижёр</div><button class="round" data-win="close">×</button></header>${tiles()}<small id="pickerError" role="alert"></small>`;
+  root.firstChild.onmousedown = caption.onmousedown;
+  root.firstChild.onclick = caption.onclick;
+};
+function requestRole(role, current, startup) {
+  pending = role;
+  window.ipc.postMessage("choose:" + JSON.stringify({ role, current, startup }));
+}
+function pick(b) {
+  const role = b.dataset.role;
+  if (!state) return requestRole(role);
+  const form = b.form,
+    change = role !== state.role;
+  form.dataset.role = role;
+  for (const t of form.querySelectorAll(".tile")) t.setAttribute("aria-pressed", t === b);
+  for (const el of form.querySelectorAll(".pinfield,.pin-status,.hint")) {
+    const input = el.querySelector("input");
+    el.hidden =
+      input?.name === "current"
+        ? !state.protected || (!change && state.role === "student" && state.startup === null)
+        : change;
+    if (input) input.disabled = el.hidden;
+  }
+  form.querySelector(".startup small").textContent =
+    role === "teacher" ? "Открывать окно педагога" : "Показывать только значок в трее";
+  form.querySelector("[type=submit]").textContent = change ? "Переключить" : "Сохранить";
+  byId("prefError").textContent = "";
+  enter(form.querySelector(".startup"));
+}
+window.roleError = (error) => {
+  pending = null;
+  if (byId("pickerError")) byId("pickerError").textContent = error;
+  else window.preferenceResult(error);
+};
+function enter(node, delay = 0) {
+  if (node && !reduced())
+    node.animate(
+      [
+        { opacity: 0, transform: "scale(.96)" },
+        { opacity: 1, transform: "scale(1)" },
+      ],
+      { duration: 280, delay, easing: "ease-out", fill: "backwards" },
+    );
+}
+function clip(node) {
+  const r = node.getBoundingClientRect();
+  return `inset(${r.top}px ${innerWidth - r.right}px ${innerHeight - r.bottom}px ${r.left}px round ${getComputedStyle(node).borderTopLeftRadius})`;
+}
+window.roleReady = async (s) => {
+  const wash = document.createElement("div");
+  wash.className = "wash " + s.role;
+  const start = clip(document.querySelector(`[data-role="${s.role}"]`));
+  if (dialog.open) dialog.close();
+  document.body.append(wash);
+  const full = "inset(0px 0px 0px 0px round 0px)";
+  const morph = (a, b, d) =>
+    wash.animate([{ clipPath: a }, { clipPath: b }], {
+      duration: reduced() ? 0 : d,
+      easing: "cubic-bezier(.45,0,.15,1)",
+      fill: "forwards",
+    }).finished;
+  await morph(start, full, 320);
+  window.ipc.postMessage("role:fit");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  state = undefined;
+  filter = "all";
+  previous = lastPage = "";
+  recent.clear();
+  welcomeShown = false;
+  caption.hidden = false;
+  window.scrollTo(0, 0);
+  renderPage(queued || s, true);
+  const teacher = s.role === "teacher";
+  const target = root.querySelector(teacher ? ".count" : ".board");
+  root
+    .querySelectorAll("header,.filters,.details," + (teacher ? ".board" : ".board > *"))
+    .forEach((el, i) => enter(el, 110 + i * 45));
+  await morph(full, clip(target), 490);
+  wash.remove();
+  pending = null;
+  renderPage(queued || s, true);
+  queued = null;
+};
+window.paint = (s) => {
+  if (!pending) renderPage(s);
+  else if (s.role === pending) queued = s;
+};
 window.ipc.postMessage("ready");
 setInterval(() => window.ipc.postMessage("poll"), 400);
