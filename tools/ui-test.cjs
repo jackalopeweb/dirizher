@@ -72,7 +72,43 @@ async function shot(page, name) {
   await t.click("[data-help]");
   await t.locator("dialog[open]").waitFor();
   await t.click("[data-dismiss]");
+  await t.hover('[data-win="max"]');
+  await wait(250);
+  if (
+    await t.locator("[data-win=max]").evaluate((el) => getComputedStyle(el).backgroundImage !== "none")
+  )
+    throw Error("Caption glow");
+  await t.hover("[data-settings]");
+  await wait(250);
+  if (
+    !(await t
+      .locator("[data-settings]")
+      .evaluate((el) => el.style.backgroundImage.includes("gradient")))
+  )
+    throw Error("Missing button glow");
+  await t.click("[data-settings]");
+  if ((await t.locator("dialog .credit a").getAttribute("href")) !== "https://jackalope-design.ru/")
+    throw Error("Credit");
+  await t.click("dialog [data-role=student]");
+  await t.fill("[name=current]", "111111");
+  await t.click("dialog button[type=submit]");
+  await t.getByText("Неверный PIN").waitFor();
+  await t.click("dialog [data-dismiss]");
+  const dimensions = () =>
+    t.evaluate(() => [
+      innerWidth,
+      innerHeight,
+      document.querySelector(".board").clientHeight,
+      document.querySelector(".center").clientHeight,
+    ]);
+  const before = await dimensions();
   await t.click('[data-action="open"]');
+  await t.waitForSelector(".ticker");
+  await wait(500);
+  const after = await dimensions();
+  if (before.slice(0, 3).join() !== after.slice(0, 3).join() || after[3] >= before[3])
+    throw Error("Layout resized");
+  console.log("Caption, glow, role PIN, credit and layout PASS", before, after);
   try {
     if (process.env.TEST_MANUAL_IP) throw Error("manual mode");
     await s.waitForSelector("[data-select]", { timeout: 4200 });
@@ -128,14 +164,65 @@ async function shot(page, name) {
     await t.waitForSelector(".focusBtn[data-attention=on]", { timeout: 10000 });
     console.log("PIN release PASS");
   }
+  if (process.env.TEST_SITE) {
+    const browser = await chromium.launch({
+      channel: "chrome",
+      headless: false,
+      args: ["--window-size=540,450", "--no-first-run"],
+    });
+    try {
+      const page = await browser.newPage();
+      await page.route("**/*", (route) =>
+        route.fulfill({
+          contentType: "text/html",
+          body: "<title>Dirizher QA</title>Dirizher local QA",
+        }),
+      );
+      await page.goto("https://yandex.ru/games/app/123?private=secret");
+      await page.bringToFront();
+      await t.locator(".siteChip", { hasText: "Яндекс Игры" }).waitFor({ timeout: 15000 });
+      if ((await t.innerText(".siteChip")) !== "Яндекс Игры") throw Error("Expected Yandex Games");
+      await t.click(".siteChip");
+      await t.click("[data-site]");
+      await t.waitForSelector("[data-site].marked");
+      await t.click("dialog [data-dismiss]");
+      console.log("Site PASS");
+    } finally {
+      await browser.close();
+    }
+  }
   await t.click("[data-rename]");
   await t.fill("input[name=alias]", "Парта 12");
   await t.click("button[data-alias]");
   await t.getByText("Парта 12", { exact: false }).first().waitFor();
-  await t.click("[data-tasks]");
-  await t.locator("[data-exe]").first().click();
+  await t.click(".task-open");
+  const testApp = process.env.DIRIZHER_FIXTURE;
+  if (!testApp || !/^dirizher-fixture-[a-f0-9]+\.exe$/.test(path.basename(testApp)))
+    throw Error("Expected an isolated fixture");
+  function launchFixture(mode) {
+    const proc = spawn(testApp, [mode]);
+    sessions.push(proc);
+    return proc;
+  }
+  const demo = launchFixture("normal");
+  const fixtureName = path.basename(testApp);
+  await t.click('[data-exe="' + fixtureName + '"]', { timeout: 14000 });
+  for (let n = 0; n < 65 && demo.exitCode === null; n++) await wait(100);
+  if (demo.exitCode !== 0) {
+    console.log(await t.innerText("#taskNote"));
+    throw Error("Expected WM_CLOSE");
+  }
+  console.log("Normal close PASS");
+  const stubborn = launchFixture("save");
+  await t.getByText("Окно открыто", { exact: true }).waitFor({ timeout: 11000 });
+  if (stubborn.exitCode !== null) throw Error("Forced close");
+  stubborn.kill();
+  console.log("Save prompt preserved PASS");
   await t.click("#saved");
   await t.waitForSelector(".marked");
+  await t.click("dialog [data-dismiss]");
+  await t.click('[data-tasks="class"]');
+  await t.waitForSelector("#running");
   await t.click("dialog [data-dismiss]");
   await s.click("[data-win=close]");
   await wait(350);
@@ -145,9 +232,8 @@ async function shot(page, name) {
   await s.getByText("Неверный PIN").waitFor();
   await s.click("[data-dismiss]");
   await t.click("[data-settings]");
-  await t.fill("[name=current]", "398712");
-  await t.click("dialog button[type=submit]");
   await t.fill("[name=new_pin]", "508124");
+  await t.fill("[name=current]", "398712");
   await t.fill("[name=repeat]", "508124");
   await t.click("dialog button[type=submit]");
   await t.waitForSelector("dialog", { state: "hidden" });
@@ -174,7 +260,7 @@ async function shot(page, name) {
   await s.getByText("Подключено", { exact: true }).waitFor();
   console.log("automatic reconnect PASS");
   await t.locator("[data-rename]").filter({ hasText: "Парта 12" }).waitFor();
-  await t.click("[data-tasks]");
+  await t.click(".task-open");
   await t.click("#saved");
   await t.click(".marked");
   await t.getByText("Список пуст").waitFor();

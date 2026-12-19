@@ -99,6 +99,9 @@ impl Session {
             }
         }
         net::start(result.shared.clone(), net::Network::default())?;
+        if role == Role::Student {
+            crate::lesson::start(result.shared.clone());
+        }
         Ok(result)
     }
     pub fn begin(&self) {
@@ -113,6 +116,8 @@ impl Session {
 pub struct Switch {
     role: String,
     startup: Option<bool>,
+    #[serde(default)]
+    current: String,
 }
 pub fn activate(
     base: &Path,
@@ -130,7 +135,11 @@ pub fn activate(
             !m.updates.changing && (m.role != Role::Student || m.updates.info.is_empty()),
             "Дождись завершения обновления"
         );
-        preferences::authorized(m)?;
+        if m.role == Role::Teacher {
+            preferences::check(m, &request.current)?;
+        } else {
+            preferences::authorized(m)?;
+        }
     }
     let next = Session::open(base, role, proxy, false)?;
     let path = base.join("role.txt");

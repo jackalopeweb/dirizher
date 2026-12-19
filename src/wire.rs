@@ -65,10 +65,14 @@ pub enum Message {
         names: Vec<String>,
     },
     Attention {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lesson: Option<crate::rules::Rules>,
         on: bool,
         revision: u64,
     },
     Display {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<(Option<String>, Vec<String>)>,
         showing: bool,
         released: bool,
         revision: u64,

@@ -1,11 +1,13 @@
 mod attention;
 mod choose;
 mod dpapi;
+mod lesson;
 #[cfg(target_env = "gnu")]
 mod loader;
 mod model;
 mod net;
 mod preferences;
+mod rules;
 mod spec;
 mod store;
 mod tasks;
@@ -223,6 +225,19 @@ fn run() -> Result<()> {
                     return;
                 }
                 match input.as_str() {
+                    "credit" => {
+                        unsafe {
+                            windows::Win32::UI::Shell::ShellExecuteW(
+                                None,
+                                windows::core::w!("open"),
+                                windows::core::w!("https://jackalope-design.ru/"),
+                                None,
+                                None,
+                                windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                            );
+                        }
+                        return;
+                    }
                     "win:drag" => {
                         let _ = window.drag_window();
                         return;

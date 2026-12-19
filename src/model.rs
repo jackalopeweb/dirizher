@@ -16,6 +16,8 @@ pub struct Peer {
     pub showing: bool,
     #[serde(skip)]
     pub revision: u64,
+    pub site: Option<String>,
+    pub remaining: Vec<String>,
     pub tasks: Option<Vec<String>>,
     pub id: String,
     pub name: String,
@@ -37,6 +39,11 @@ pub enum Action {
     Attention {
         id: Option<String>,
         on: bool,
+    },
+    Site {
+        id: String,
+        host: String,
+        add: bool,
     },
     Restrict {
         id: String,
@@ -70,6 +77,11 @@ pub enum Action {
 pub struct Model {
     #[serde(skip)]
     pub retired: bool,
+    #[serde(skip)]
+    pub lesson_seen: Option<Instant>,
+    pub site: Option<String>,
+    pub remaining: Vec<String>,
+    pub lesson: crate::rules::Rules,
     #[serde(skip)]
     pub attention: Option<Instant>,
     #[serde(skip)]
@@ -121,6 +133,10 @@ impl Model {
             until: Instant::now(),
             serial: 0,
             retired: false,
+            lesson_seen: None,
+            site: None,
+            remaining: vec![],
+            lesson: Default::default(),
             attention: None,
             displaying: false,
         };
@@ -132,6 +148,8 @@ impl Model {
     pub fn snapshot(&self) -> String {
         let mut data = serde_json::to_value(self).expect("model is serializable");
         data["trusted"] = serde_json::json!(self.profile.trusted);
+        data["enforced"] = serde_json::json!(self.profile.enforced);
+        data["sites"] = serde_json::json!(self.profile.sites);
         data["restrictions"] = serde_json::json!(self.profile.restrictions);
         data["startup"] = serde_json::json!(self.profile.startup);
         data["protected"] = serde_json::json!(self.profile.pin_verifier.is_some());
@@ -226,6 +244,8 @@ impl Model {
                 let mut next = self.profile.clone();
                 next.trusted.remove(&id);
                 next.restrictions.remove(&id);
+                next.sites.remove(&id);
+                next.enforced.remove(&id);
                 next.save(&self.dir)?;
                 self.profile = next;
                 self.peers.remove(&id);
@@ -233,23 +253,50 @@ impl Model {
                     self.selected = None;
                 }
             }
+            (Role::Teacher, Site { id, host, add }) => {
+                ensure!(
+                    id == "class" || self.profile.trusted.contains_key(&id),
+                    "Нет привязки"
+                );
+                let host = host.trim().to_ascii_lowercase();
+                ensure!(crate::rules::domain(&host), "Нужен домен сайта");
+                let mut next = self.profile.clone();
+                let list = next.sites.entry(id).or_default();
+                if add {
+                    ensure!(list.len() < 48, "До 48 сайтов в списке");
+                    list.insert(host);
+                } else {
+                    list.remove(&host);
+                }
+                next.save(&self.dir)?;
+                self.profile = next;
+            }
             (Role::Teacher, Restrict { id, exe, add }) => {
                 ensure!(
-                    self.profile.trusted.contains_key(&id) && crate::tasks::valid(&exe),
+                    (id == "class" || self.profile.trusted.contains_key(&id))
+                        && crate::tasks::valid(&exe),
                     "Недоступно"
                 );
                 let mut next = self.profile.clone();
                 let list = next.restrictions.entry(id.clone()).or_default();
                 if add {
                     ensure!(
-                        self.peers
-                            .get(&id)
-                            .and_then(|p| p.tasks.as_ref())
-                            .is_some_and(|v| v.contains(&exe)),
+                        self.peers.values().any(|p| (id == "class" || p.id == id)
+                            && p.online
+                            && p.tasks.as_ref().is_some_and(|v| v.contains(&exe))),
                         "Задача уже закрыта"
                     );
+                    ensure!(
+                        list.len() < 48 && crate::rules::app(&exe),
+                        "Недоступно для запрета или список заполнен"
+                    );
+                    next.enforced
+                        .entry(id.clone())
+                        .or_default()
+                        .insert(exe.clone());
                     list.insert(exe);
                 } else {
+                    next.enforced.entry(id.clone()).or_default().remove(&exe);
                     list.remove(&exe);
                 }
                 next.save(&self.dir)?;

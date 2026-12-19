@@ -153,10 +153,19 @@ pub fn change_shortcut(link: &Path, target: &Path, on: bool) -> Result<()> {
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    Unlock { current: String },
-    Save { startup: bool, new_pin: String },
+    Unlock {
+        current: String,
+    },
+    Save {
+        startup: bool,
+        new_pin: String,
+        #[serde(default)]
+        current: String,
+    },
     Exit,
-    Disconnect { id: String },
+    Disconnect {
+        id: String,
+    },
 }
 pub enum Outcome {
     Saved,
@@ -186,11 +195,21 @@ pub fn apply(model: &mut Model, request: Request) -> Result<Outcome> {
             model.attempts.unlocked_until = Some(Instant::now() + Duration::from_secs(90));
             Ok(Outcome::Saved)
         }
-        Request::Save { startup, new_pin } => {
-            if model.profile.pin_verifier.is_some()
-                || (model.role == Role::Student && model.profile.startup.is_some())
+        Request::Save {
+            startup,
+            new_pin,
+            current,
+        } => {
+            if model.role == Role::Student
+                && (model.profile.pin_verifier.is_some() || model.profile.startup.is_some())
             {
                 authorized(model)?;
+            }
+            if model.role == Role::Teacher
+                && model.profile.pin_verifier.is_some()
+                && !new_pin.is_empty()
+            {
+                check(model, &current)?;
             }
             let mut next = model.profile.clone();
             if model.role == Role::Teacher && (!new_pin.is_empty() || next.pin_verifier.is_none()) {

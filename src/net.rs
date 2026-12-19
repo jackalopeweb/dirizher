@@ -172,6 +172,8 @@ fn serve(shared: &Shared, socket: TcpStream, ip: Ipv4Addr) -> Result<()> {
         s.serial += 1;
         let session = s.serial;
         let mut peer = Peer {
+            site: None,
+            remaining: vec![],
             tasks: None,
             v2: version.is_some(),
             version,
@@ -233,6 +235,9 @@ fn teacher_session(
                     } else {
                         None
                     };
+                    let supports_rules = p.version.as_ref().is_some_and(|v| {
+                        semver::Version::parse(v).is_ok_and(|v| v >= semver::Version::new(0, 6, 0))
+                    });
                     if accepted
                         && let Some(changed) = verifier.as_ref().filter(|_| sent_pin != verifier)
                     {
@@ -243,9 +248,11 @@ fn teacher_session(
                     } else if accepted
                         && p.capable
                         && verifier.is_some()
-                        && (p.focus || p.showing || p.revision > 0)
+                        && (supports_rules || p.focus || p.showing || p.revision > 0)
                     {
                         Message::Attention {
+                            lesson: supports_rules
+                                .then(|| crate::rules::Rules::collect(&s.profile, id)),
                             on: p.focus,
                             revision: p.revision,
                         }
@@ -319,6 +326,7 @@ fn teacher_session(
         accepted = !matches!(decision, Message::Waiting);
         let report = match ch.recv()? {
             Message::Display {
+                status,
                 showing,
                 released,
                 revision,
@@ -337,6 +345,16 @@ fn teacher_session(
                     .get_mut(id)
                     .filter(|p| p.session == session && p.revision == revision)
                 {
+                    if let Some((site, remaining)) = status {
+                        ensure!(
+                            site.as_ref().is_none_or(|v| crate::rules::domain(v))
+                                && remaining.len() <= 96
+                                && remaining.iter().all(|v| crate::rules::app(v)),
+                            "Неверный отчёт"
+                        );
+                        p.site = site;
+                        p.remaining = remaining;
+                    }
                     p.showing = showing;
                     if released && p.focus {
                         p.focus = false;
@@ -417,6 +435,8 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
                 let ip = *addr.ip();
                 if !seen.iter().any(|p: &Peer| p.ip == ip && p.id == offer.id) {
                     seen.push(Peer {
+                        site: None,
+                        remaining: vec![],
                         tasks: None,
                         version: None,
                         transfer: String::new(),
@@ -475,6 +495,10 @@ fn student_loop(shared: Shared, net: Network) {
                         let mut s = shared.lock().unwrap();
                         s.updates.info.clear();
                         s.peers.remove(&id);
+                        s.site = None;
+                        s.remaining.clear();
+                        s.lesson_seen = None;
+                        s.lesson = Default::default();
                         if let Err(e) = &result {
                             s.error = if e.is::<std::io::Error>() {
                                 "Соединение прервалось. Повторяю поиск.".into()
@@ -595,20 +619,34 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                     peer.code = None;
                     s.notice.clear();
                 }
-                Message::Attention { on, revision }
-                    if peer.online
-                        && enrolled
-                        && s.profile.trusted.contains_key(&peer.id)
-                        && s.profile.pin_verifier.is_some() =>
+                Message::Attention {
+                    on,
+                    revision,
+                    lesson,
+                } if peer.online
+                    && enrolled
+                    && s.profile.trusted.contains_key(&peer.id)
+                    && s.profile.pin_verifier.is_some() =>
                 {
+                    s.lesson_seen = lesson.as_ref().map(|_| Instant::now());
+                    let rules = lesson.unwrap_or_default();
+                    ensure!(rules.valid(), "Некорректные правила");
+                    s.lesson = rules;
                     let released =
                         on && previous_revision == Some(revision) && s.attention.is_none();
                     s.attention =
                         (on && !released).then(|| Instant::now() + Duration::from_secs(15));
                     previous_revision = Some(revision);
-                    display = Some((revision, s.displaying, released));
+                    display = Some((
+                        revision,
+                        s.displaying,
+                        released,
+                        s.lesson_seen.map(|_| (s.site.clone(), s.remaining.clone())),
+                    ));
                 }
                 Message::Pong if peer.online => {
+                    s.lesson_seen = None;
+                    s.lesson = Default::default();
                     s.attention = None;
                 }
                 Message::PinChanged { verifier } if peer.online && enrolled => {
@@ -635,7 +673,10 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
         };
         let names =
             if reporting && peer.online && last_report.is_none_or(|t| t.elapsed() >= SECOND * 4) {
-                let names = crate::tasks::list();
+                let mut names = crate::tasks::list();
+                while serde_json::to_vec(&names)?.len() > 19000 {
+                    names.truncate(names.len() * 9 / 10);
+                }
                 if shared.lock().unwrap().selected.as_ref() != Some(&peer.id) {
                     return Ok(());
                 }
@@ -644,8 +685,9 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
             } else {
                 None
             };
-        if let Some((revision, showing, released)) = display {
+        if let Some((revision, showing, released, status)) = display {
             ch.send(&Message::Display {
+                status,
                 showing,
                 released,
                 revision,

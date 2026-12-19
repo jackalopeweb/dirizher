@@ -129,6 +129,7 @@ function teacher(s) {
       <h3><button class="rename" title="Переименовать" data-rename="${p.id}">${esc(p.name)} <span>✎</span></button></h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p>
       <small>${p.online ? (p.version ? "v" + esc(p.version) : "v0.1 · Обнови вручную") : s.updates.scheduled ? "Проверю версию при подключении" : ""}</small>
       ${p.transfer ? `<p class="transfer">${esc(p.transfer)}</p>` : ""}
+      ${p.site ? `<button class="siteChip" data-tasks="${p.id}" data-view="sites">${esc(siteTitle(p.site))}</button>` : ""}${p.remaining?.length ? `<p class="pendingClose">Окно открыто · ${esc(p.remaining.join(", "))}</p>` : ""}
       <button class="task-open" data-tasks="${p.id}">Задачи ${p.tasks ? "· " + p.tasks.length : ""} ${icon("arrow", 16)}</button>${p.online && p.capable ? `<button class="focusBtn ${p.focus ? "active" : ""}" data-attention="${p.focus ? "off" : "on"}" data-peer="${p.id}">${icon("pc", 17)}${p.focus ? (p.showing ? "Снять заставку" : "Снять · отправлено") : p.showing ? "Снимаю…" : "Внимание на экран"}</button>` : ""}</article>`,
       )
       .join("")}</div>`;
@@ -141,7 +142,7 @@ function teacher(s) {
       ${s.seconds ? "<button data-help>Как подключиться</button>" : `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>`}</div>`;
   }
   return `<div class="top">${side}<section class="board"><div class="between"><h1 class="title"><b>Мой</b> класс</h1>
-    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div>${controls}${timer}${requests}${content}</section></div>`;
+    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div><div class="lessonBar">${known.length ? `<button data-tasks="class">${icon("grid", 17)}Правила класса</button>` : ""}${controls}</div>${timer}${requests}${content}</section></div>`;
 }
 function student(s) {
   const id = s.selected;
@@ -153,7 +154,7 @@ function student(s) {
     body = "";
   if (online) {
     title = "Подключено";
-    body = `<p>Педагог · ${esc(peer.name)}<br>${esc(peer.ip)}</p><span class="status">${icon("lock", 15)}Связь зашифрована</span><small>Педагогу видны имена запущенных программ</small>`;
+    body = `<p>Педагог · ${esc(peer.name)}<br>${esc(peer.ip)}</p><span class="status">${icon("lock", 15)}Связь зашифрована</span><small>Педагогу видны имена программ и сайт активной вкладки</small>${s.lesson.apps.length ? `<small>Ограничения · ${esc(s.lesson.apps.join(", "))}</small>` : ""}`;
   } else if (peer?.code) {
     title = "Проверь код";
     body = `<div class="code">${code(peer.code)}</div><p>Если цифры совпадают, подтверди подключение на компьютере педагога.</p>`;
@@ -196,6 +197,14 @@ function updatePanel(s) {
 let welcomeShown = false;
 const pinField = (name, label, required = true) =>
   `<label class="pinfield">${label}<input type="password" name="${name}" maxlength="10" inputmode="numeric" pattern="[0-9]{6,10}" ${required ? "required" : ""} autocomplete="off" title="От 6 до 10 цифр" placeholder="6–10 цифр"></label>`;
+const credit =
+  '<small class="credit">вайбкодер — <a href="https://jackalope-design.ru/">jackalope design</a></small>';
+document.addEventListener("click", (e) => {
+  if (e.target.closest(".credit a")) {
+    e.preventDefault();
+    window.ipc.postMessage("credit");
+  }
+});
 let lockTimer;
 window.lockSettings = () => {
   clearTimeout(lockTimer);
@@ -208,6 +217,7 @@ window.lockSettings = () => {
 function preferences(mode = "unlock") {
   const teacher = state.role === "teacher",
     first = !state.protected;
+  if (teacher && mode === "unlock") mode = "save";
   if (first) mode = teacher || state.startup === null ? "save" : "waiting";
   const settings = mode === "save",
     auth = mode === "unlock",
@@ -222,8 +232,9 @@ function preferences(mode = "unlock") {
   let content = "";
   if (settings) {
     content = `${first ? `<h2>${teacher ? "PIN педагога" : "Ученик"}</h2>` : tiles(state.role)}
-${!teacher ? '<p class="hint">Педагог видит имена запущенных программ. Крестик сворачивает окно в трей.</p>' : ""}
+${!teacher ? '<p class="hint">Педагог видит имена программ и сайт активной вкладки. Крестик сворачивает окно в трей.</p>' : ""}
 <label class="startup"><input name="startup" type="checkbox" ${state.startup !== false ? "checked" : ""}><span>Запускать при входе в Windows<small>${teacher ? "Открывать окно педагога" : "Показывать только значок в трее"}</small></span></label>
+${teacher && !first ? pinField("current", "Текущий PIN", false) : ""}
 ${teacher ? pinField("new_pin", first ? "Задай PIN" : "Новый PIN · если хочешь сменить", first) + pinField("repeat", "Повтори PIN", first) : ""}
 ${!teacher && !first ? `<div class="manage">${state.trusted[state.selected] ? '<button type="button" data-disconnect>Отключиться</button>' : ""}<button type="button" data-exit>Выйти из программы</button></div>` : ""}`;
   } else if (auth)
@@ -233,9 +244,18 @@ ${!teacher && !first ? `<div class="manage">${state.trusted[state.selected] ? '<
   dialog.className = "preferences";
   dialog.innerHTML = `<form data-mode="${mode}" autocomplete="off">${content}<p id="prefError" role="alert"></p>
 <div class="actions">${!waiting && !(settings && first) ? '<button type="button" class="light" data-dismiss>Отмена</button>' : ""}
-<button type="${waiting ? "button" : "submit"}" ${waiting ? "data-dismiss" : ""} class="${settings || auth || waiting ? "dark" : "danger"}">${label}</button></div></form>`;
+<button type="${waiting ? "button" : "submit"}" ${waiting ? "data-dismiss" : ""} class="${settings || auth || waiting ? "dark" : "danger"}">${label}</button></div>${settings ? credit : ""}</form>`;
   if (!dialog.open) dialog.showModal();
-  if (settings && !first) pick(dialog.querySelector("[aria-pressed=true]"));
+  if (settings && !first) {
+    const form = dialog.querySelector("form");
+    pick(form.querySelector("[aria-pressed=true]"));
+    if (teacher)
+      form.elements.new_pin.oninput = () => {
+        form.elements.current.closest("label").hidden = !form.elements.new_pin.value;
+        form.elements.current.disabled = !form.elements.new_pin.value;
+        form.elements.current.required = !!form.elements.new_pin.value;
+      };
+  }
   dialog.querySelector("input[type=password]:enabled")?.focus();
 }
 function submitPreferences(form) {
@@ -245,9 +265,10 @@ function submitPreferences(form) {
   if (operation === "unlock") data.current = fields.current.value;
   if (operation === "save") {
     data.startup = fields.startup.checked;
+    data.current = fields.current?.value || "";
     if (form.dataset.role && form.dataset.role !== state.role) {
       form.querySelector("[type=submit]").disabled = true;
-      return requestRole(form.dataset.role, data.startup);
+      return requestRole(form.dataset.role, data.startup, data.current);
     }
     data.new_pin = fields.new_pin?.value || "";
     if (data.new_pin !== (fields.repeat?.value || "")) {
@@ -307,41 +328,81 @@ function updateRecent(old, s) {
   }
   for (const [k, v] of recent) if (v < Date.now()) recent.delete(k);
 }
+function siteTitle(site) {
+  return site === "yandex.ru/games" ? "Яндекс Игры" : site;
+}
 function listTasks() {
   const id = dialog.dataset.pc;
   if (!id || !dialog.open) return;
-  const p = state.peers[id],
-    saved = state.restrictions[id] || [];
-  const active = p?.online ? p.tasks : null;
-  const blocked = dialog.dataset.tab === "saved";
-  const filter = byId("taskSearch").value.toLowerCase();
-  const entries = (blocked ? saved : [...(active || [])]).filter((x) =>
-    x.toLowerCase().includes(filter),
+  const group = id === "class";
+  const peers = Object.values(state.peers).filter((p) => p.online && (group || p.id === id));
+  const peers6 = peers.filter(
+    (p) => p.version && Number(p.version.split(".")[0]) * 1000 + Number(p.version.split(".")[1]) >= 6,
   );
-  const fresh = (x) => recent.get(id + x) > Date.now();
-  if (!blocked) entries.sort((a, b) => Number(fresh(b)) - Number(fresh(a)));
-  byId("running").textContent = "Активные · " + (active?.length ?? "—");
-  byId("saved").textContent = "Запреты · " + saved.length;
-  byId("running").classList.toggle("dark", !blocked);
-  byId("saved").classList.toggle("dark", blocked);
-  byId("taskNote").hidden = !blocked;
-  byId("taskList").innerHTML =
+  const active = [...new Set(peers.flatMap((p) => p.tasks || []))];
+  const sites = [...new Set(peers.map((p) => p.site).filter(Boolean))];
+  const tab = dialog.dataset.tab,
+    blocked = tab === "saved",
+    web = tab === "sites";
+  const saved = state.restrictions[id] || [],
+    enabled = state.enforced[id] || [],
+    bookmarks = state.sites[id] || [];
+  const input = byId("taskSearch");
+  input.placeholder = web ? "Поиск по сайтам" : "Поиск по EXE";
+  const query = input.value.toLowerCase();
+  const entries = (web ? [...new Set([...sites, ...bookmarks])] : blocked ? saved : active).filter(
+    (x) => x.includes(query) || (web && siteTitle(x).toLowerCase().includes(query)),
+  );
+  const fresh = (x) => peers.some((p) => recent.get(p.id + x) > Date.now());
+  if (!blocked && !web) entries.sort((a, b) => Number(fresh(b)) - Number(fresh(a)));
+  for (const [key, title, n] of [
+    ["running", "Задачи", active.length],
+    ["saved", "Запреты", saved.length],
+    ["sites", "Сайты", sites.length],
+  ]) {
+    byId(key).textContent = title + " · " + n;
+    byId(key).classList.toggle("dark", tab === key);
+  }
+  byId("taskNote").textContent =
+    state.notice ||
+    (web
+      ? "Активная вкладка и сохранённые сайты. Без блокировки."
+      : peers6.length < peers.length
+        ? "Для применения обнови учеников до 0.6.0"
+        : group
+          ? "Запрет закроет окна программы у всего класса при подключении."
+          : "Запрет закроет окна программы на этом ПК при подключении.");
+  const markup =
     entries
-      .map(
-        (exe) =>
-          `<div class="taskline"><span>${esc(exe)} ${!blocked && fresh(exe) ? "<em>Новая</em>" : ""}</span><button data-exe="${esc(exe)}" class="${saved.includes(exe) ? "marked" : ""}" title="${saved.includes(exe) ? "Убрать из списка" : "Добавить в запреты"}">${saved.includes(exe) ? "Убрать" : "+ В запреты"}</button></div>`,
-      )
+      .map((x) => {
+        if (web)
+          return `<div class="taskline"><span>${esc(siteTitle(x))} ${sites.includes(x) ? "<em>Открыт</em>" : ""}</span><button data-site="${esc(x)}" class="${bookmarks.includes(x) ? "marked" : ""}">${bookmarks.includes(x) ? "Убрать" : "Сохранить"}</button></div>`;
+        const listed = saved.includes(x),
+          inClass = !group && state.enforced.class?.includes(x);
+        const pending = peers.some((p) => p.remaining?.includes(x));
+        const badge = pending
+          ? "Окно открыто"
+          : inClass
+            ? "Для класса"
+            : listed && !enabled.includes(x)
+              ? "Старый список"
+              : !blocked && fresh(x)
+                ? "Новая"
+                : "";
+        return `<div class="taskline"><span>${esc(x)} ${badge ? `<em>${badge}</em>` : ""}</span>${inClass && !listed ? "" : `<button data-exe="${esc(x)}" class="${listed ? "marked" : ""}">${listed ? "Убрать" : "Запретить"}</button>`}</div>`;
+      })
       .join("") ||
-    `<p>${!blocked && !active ? (p?.online ? "Ожидаю данные" : "Нет связи") : "Список пуст"}</p>`;
+    `<p>${web ? "Нет распознанных сайтов" : blocked ? "Список пуст" : peers.length ? "Нет подходящих задач" : "Нет связи"}</p>`;
+  if (byId("taskList").innerHTML !== markup) byId("taskList").innerHTML = markup;
 }
-function showTasks(id) {
+function showTasks(id, tab = "running") {
   dialog.className = "tasks";
   dialog.dataset.pc = id;
-  dialog.dataset.tab = "running";
-  dialog.innerHTML = `<div class="between"><h2>${esc(state.trusted[id])}</h2><button class="round" data-dismiss>${icon("close")}</button></div>
- <div class="row"><button id="running" data-tab="running"></button><button id="saved" data-tab="saved"></button></div>
+  dialog.dataset.tab = tab;
+  dialog.innerHTML = `<div class="between"><h2>${id === "class" ? "Весь класс" : esc(state.trusted[id])}</h2><button class="round" data-dismiss>${icon("close")}</button></div>
+ <div class="row"><button id="running" data-tab="running"></button><button id="saved" data-tab="saved"></button><button id="sites" data-tab="sites"></button></div>
  <input id="taskSearch" placeholder="Поиск по EXE" autocomplete="off">
- <small id="taskNote">Список сохранён. Блокировка пока не применяется.</small><section id="taskList"></section>`;
+ <small id="taskNote"></small><section id="taskList"></section>`;
   dialog.showModal();
   byId("taskSearch").oninput = listTasks;
   listTasks();
@@ -349,6 +410,35 @@ function showTasks(id) {
 dialog.addEventListener("close", () => {
   delete dialog.dataset.pc;
 });
+function blockKey(el) {
+  return el.classList[0] + (el.closest(".card")?.querySelector(".task-open")?.dataset.tasks || "");
+}
+function expandBlocks(sizes) {
+  const changes = [];
+  for (const el of root.querySelectorAll(
+    ".lessonBar,.ticker,.requests,.alert,.siteChip,.pendingClose,.card",
+  )) {
+    const before = sizes.get(blockKey(el)) || 0,
+      after = el.getBoundingClientRect().height;
+    if (Math.abs(before - after) < 2 || !after || (el.matches(".card") && before)) continue;
+    changes.push([el, before, after]);
+  }
+  for (const [el, before, after] of changes) {
+    el.animate(
+      [
+        {
+          height: before + "px",
+          opacity: before ? 1 : 0,
+          overflow: "clip",
+          minHeight: "0",
+          ...(!before ? { paddingBlock: "0px", marginBlock: "0px" } : {}),
+        },
+        { height: after + "px", opacity: 1, overflow: "clip", minHeight: "0" },
+      ],
+      { duration: 380, easing: "cubic-bezier(.22,.75,.22,1)" },
+    );
+  }
+}
 function renderPage(s, force = false) {
   updateRecent(state, s);
 
@@ -374,7 +464,18 @@ function renderPage(s, force = false) {
       .join("")}
     ${isTeacher ? teacher(s) : student(s)}`;
   if (previous !== markup) {
+    const scroll = root.querySelector(".cards")?.scrollTop || 0;
+    const sizes = new Map();
+    if (!pending && !reduced())
+      for (const el of root.querySelectorAll(
+        ".lessonBar,.ticker,.requests,.alert,.siteChip,.pendingClose,.card",
+      )) {
+        const key = blockKey(el);
+        sizes.set(key, el.getBoundingClientRect().height);
+      }
     root.innerHTML = markup;
+    if (sizes.size) expandBlocks(sizes);
+    if (scroll && root.querySelector(".cards")) root.querySelector(".cards").scrollTop = scroll;
     root.querySelector("header").onmousedown = caption.onmousedown;
     root.querySelector("header").append(caption);
     previous = markup;
@@ -396,8 +497,13 @@ document.addEventListener("click", (event) => {
   const d = b.dataset;
   if (d.role) return pick(b);
   if (d.attention) send("attention", { on: d.attention === "on", id: d.peer || null });
-  if (d.tasks) showTasks(d.tasks);
+  if (d.tasks) showTasks(d.tasks, d.view);
+  if (d.site) {
+    const id = dialog.dataset.pc;
+    send("site", { id, host: d.site, add: !state.sites[id]?.includes(d.site) });
+  }
   if (d.tab) {
+    byId("taskSearch").value = "";
     dialog.dataset.tab = d.tab;
     listTasks();
     enter(byId("taskList"));
@@ -478,7 +584,7 @@ document.addEventListener("click", (event) => {
   if ("help" in d) {
     modal(
       "Как подключить ПК",
-      `<p>1. На компьютере педагога нажми «Добавить ПК».</p><p>2. В окне ученика выбери педагога по ID. Если поиск не сработал, нажми «Ввести IP».</p><p>3. Сравни шесть цифр. Если они совпадают, нажми «Совпадает» у педагога.</p><p>Для связи нужны одна локальная сеть и доступ через брандмауэр Windows к TCP и UDP 47826.</p><div class="details">${info(state)}</div>`,
+      `<p>1. На компьютере педагога нажми «Добавить ПК».</p><p>2. В окне ученика выбери педагога по ID. Если поиск не сработал, нажми «Ввести IP».</p><p>3. Сравни шесть цифр. Если они совпадают, нажми «Совпадает» у педагога.</p><p>Для связи нужны одна локальная сеть и доступ через брандмауэр Windows к TCP и UDP 47826.</p><div class="details">${info(state)}</div>${credit}`,
     );
   }
 });
@@ -509,9 +615,9 @@ window.showPicker = () => {
   root.firstChild.onmousedown = caption.onmousedown;
   root.firstChild.onclick = caption.onclick;
 };
-function requestRole(role, startup) {
+function requestRole(role, startup, current) {
   pending = role;
-  window.ipc.postMessage("choose:" + JSON.stringify({ role, startup }));
+  window.ipc.postMessage("choose:" + JSON.stringify({ role, startup, current }));
 }
 function pick(b) {
   const role = b.dataset.role;
@@ -524,11 +630,9 @@ function pick(b) {
   for (const t of form.querySelectorAll(".tile")) t.setAttribute("aria-pressed", t === b);
   for (const el of form.querySelectorAll(".pinfield,.pin-status,.hint")) {
     const input = el.querySelector("input");
-    el.hidden =
-      input?.name === "current"
-        ? !state.protected || (!change && state.role === "student" && state.startup === null)
-        : change;
+    el.hidden = input?.name === "current" ? !change && !form.elements.new_pin?.value : change;
     if (input) input.disabled = el.hidden;
+    if (input?.name === "current") input.required = !el.hidden;
   }
   form.querySelector(".startup small").textContent =
     role === "teacher" ? "Открывать окно педагога" : "Показывать только значок в трее";

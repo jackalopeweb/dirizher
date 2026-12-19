@@ -166,6 +166,8 @@ fn protects_private_data_and_rejects_stale_ui() {
     m.peers.insert(
         id.clone(),
         model::Peer {
+            site: None,
+            remaining: vec![],
             tasks: None,
             id: id.clone(),
             ip: addr(2),
