@@ -1343,3 +1343,35 @@ main header {
     max-height: 105px;
   }
 }
+#bulk,
+.taskActions {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+#bulk {
+  margin: 10px 0;
+}
+#bulk button {
+  flex: 1;
+  padding: 6px;
+  font-size: 13px;
+  background: var(--violet);
+}
+#bulkOn {
+  background: var(--yellow) !important;
+}
+#bulk button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.taskActions {
+  justify-content: flex-end;
+}
+.taskActions button {
+  padding: 5px 10px;
+}
+.taskline > span {
+  flex: 1;
+  min-width: 85px;
+}

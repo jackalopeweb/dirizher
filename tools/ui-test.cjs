@@ -262,7 +262,12 @@ async function shot(page, name) {
   await t.locator("[data-rename]").filter({ hasText: "Парта 12" }).waitFor();
   await t.click(".task-open");
   await t.click("#saved");
-  await t.click(".marked");
+  await t.click("#bulkOff");
+  await t.waitForSelector("#bulkOff:disabled");
+  await t.click("#bulkOn");
+  await t.waitForSelector(".marked");
+  await t.click("#saved");
+  await t.click("#taskList [data-exe]");
   await t.getByText("Список пуст").waitFor();
   await t.click("dialog [data-dismiss]");
   await t.click("[data-forget]");

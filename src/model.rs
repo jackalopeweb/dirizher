@@ -36,6 +36,15 @@ pub struct Peer {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Toggle {
+        id: String,
+        exe: Option<String>,
+        on: bool,
+    },
+    Remember {
+        id: String,
+        exe: String,
+    },
     Attention {
         id: Option<String>,
         on: bool,
@@ -78,6 +87,8 @@ pub struct Model {
     #[serde(skip)]
     pub retired: bool,
     #[serde(skip)]
+    pub local_pin: Option<String>,
+    #[serde(skip)]
     pub lesson_seen: Option<Instant>,
     pub site: Option<String>,
     pub remaining: Vec<String>,
@@ -116,7 +127,18 @@ impl Model {
         } else {
             None
         };
+        let local_pin = if role == Role::Student && dir.ends_with("student") {
+            let other = dir.with_file_name("teacher");
+            if other.join("profile-v1.dat").is_file() {
+                Profile::open(&other).ok().and_then(|p| p.pin_verifier)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let m = Self {
+            local_pin,
             attempts: Default::default(),
             updates: Default::default(),
             role,
@@ -145,6 +167,13 @@ impl Model {
     pub fn open(&self) -> bool {
         self.until > Instant::now()
     }
+    pub fn pin(&self) -> Option<&str> {
+        if self.role == Role::Student && self.profile.trusted.is_empty() {
+            self.local_pin.as_deref()
+        } else {
+            self.profile.pin_verifier.as_deref()
+        }
+    }
     pub fn snapshot(&self) -> String {
         let mut data = serde_json::to_value(self).expect("model is serializable");
         data["trusted"] = serde_json::json!(self.profile.trusted);
@@ -152,7 +181,7 @@ impl Model {
         data["sites"] = serde_json::json!(self.profile.sites);
         data["restrictions"] = serde_json::json!(self.profile.restrictions);
         data["startup"] = serde_json::json!(self.profile.startup);
-        data["protected"] = serde_json::json!(self.profile.pin_verifier.is_some());
+        data["protected"] = serde_json::json!(self.pin().is_some());
         data["seconds"] = serde_json::json!(
             self.until
                 .saturating_duration_since(Instant::now())
@@ -165,7 +194,11 @@ impl Model {
     pub fn trust(&mut self, id: &str, name: &str) -> Result<()> {
         let mut next = self.profile.clone();
         if self.role == Role::Student {
-            next.trusted.clear();
+            ensure!(
+                next.trusted.is_empty() || next.trusted.contains_key(id),
+                "Сначала отключи текущего педагога"
+            );
+            crate::preferences::lock(self);
         }
         next.trusted.insert(id.into(), name.into());
         next.save(&self.dir)?;
@@ -197,7 +230,9 @@ impl Model {
             }
             (Role::Student, Select { id }) => {
                 ensure!(
-                    self.selected.is_none() && self.peers.contains_key(&id),
+                    self.profile.trusted.is_empty()
+                        && self.selected.is_none()
+                        && self.peers.contains_key(&id),
                     "Список изменился. Выбери педагога ещё раз."
                 );
                 self.selected = Some(id);
@@ -268,6 +303,57 @@ impl Model {
                 } else {
                     list.remove(&host);
                 }
+                next.save(&self.dir)?;
+                self.profile = next;
+            }
+            (Role::Teacher, Toggle { id, exe, on }) => {
+                ensure!(
+                    id == "class" || self.profile.trusted.contains_key(&id),
+                    "Нет привязки"
+                );
+                let mut next = self.profile.clone();
+                let list = next
+                    .restrictions
+                    .get(&id)
+                    .ok_or_else(|| anyhow::anyhow!("Пустой список"))?;
+                let enabled = next.enforced.entry(id.clone()).or_default();
+                if let Some(name) = exe {
+                    ensure!(list.contains(&name), "Нет в списке");
+                    if on {
+                        ensure!(crate::rules::app(&name), "Недоступно для запрета");
+                        enabled.insert(name);
+                    } else {
+                        enabled.remove(&name);
+                    }
+                } else if on {
+                    *enabled = list
+                        .iter()
+                        .filter(|x| crate::rules::app(x))
+                        .take(48)
+                        .cloned()
+                        .collect();
+                } else {
+                    enabled.clear();
+                }
+                next.save(&self.dir)?;
+                self.profile = next;
+            }
+            (Role::Teacher, Remember { id, exe }) => {
+                ensure!(
+                    id == "class" || self.profile.trusted.contains_key(&id),
+                    "Нет привязки"
+                );
+                ensure!(
+                    crate::rules::app(&exe)
+                        && self.peers.values().any(|p| (id == "class" || p.id == id)
+                            && p.online
+                            && p.tasks.as_ref().is_some_and(|v| v.contains(&exe))),
+                    "Задача недоступна"
+                );
+                let mut next = self.profile.clone();
+                let list = next.restrictions.entry(id).or_default();
+                ensure!(list.len() < 48, "До 48 программ");
+                list.insert(exe);
                 next.save(&self.dir)?;
                 self.profile = next;
             }

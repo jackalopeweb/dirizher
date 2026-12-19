@@ -142,7 +142,7 @@ function teacher(s) {
       ${s.seconds ? "<button data-help>Как подключиться</button>" : `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>`}</div>`;
   }
   return `<div class="top">${side}<section class="board"><div class="between"><h1 class="title"><b>Мой</b> класс</h1>
-    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div><div class="lessonBar">${known.length ? `<button data-tasks="class">${icon("grid", 17)}Правила класса</button>` : ""}${controls}</div>${timer}${requests}${content}</section></div>`;
+    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div><div class="lessonBar"><button data-tasks="class">${icon("grid", 17)}Правила класса</button>${controls}</div>${timer}${requests}${content}</section></div>`;
 }
 function student(s) {
   const id = s.selected;
@@ -347,6 +347,9 @@ function listTasks() {
   const saved = state.restrictions[id] || [],
     enabled = state.enforced[id] || [],
     bookmarks = state.sites[id] || [];
+  byId("bulk").hidden = !blocked;
+  byId("bulkOn").disabled = !saved.length || enabled.length === saved.length;
+  byId("bulkOff").disabled = !enabled.length;
   const input = byId("taskSearch");
   input.placeholder = web ? "Поиск по сайтам" : "Поиск по EXE";
   const query = input.value.toLowerCase();
@@ -372,6 +375,14 @@ function listTasks() {
         : group
           ? "Запрет закроет окна программы у всего класса при подключении."
           : "Запрет закроет окна программы на этом ПК при подключении.");
+  if (blocked)
+    byId("taskNote").textContent =
+      state.notice ||
+      "Включено " +
+        enabled.length +
+        " из " +
+        saved.length +
+        (group ? " · Для всех подключённых ПК" : " · Общие запреты остаются");
   const markup =
     entries
       .map((x) => {
@@ -385,11 +396,15 @@ function listTasks() {
           : inClass
             ? "Для класса"
             : listed && !enabled.includes(x)
-              ? "Старый список"
+              ? "Сохранено"
               : !blocked && fresh(x)
                 ? "Новая"
                 : "";
-        return `<div class="taskline"><span>${esc(x)} ${badge ? `<em>${badge}</em>` : ""}</span>${inClass && !listed ? "" : `<button data-exe="${esc(x)}" class="${listed ? "marked" : ""}">${listed ? "Убрать" : "Запретить"}</button>`}</div>`;
+        const on = enabled.includes(x);
+        const toggle = listed
+          ? `<button data-toggle="${esc(x)}" class="${on ? "marked" : ""}">${on ? "Разблокировать" : "Заблокировать"}</button>`
+          : `<button data-remember="${esc(x)}">В список</button><button data-exe="${esc(x)}">Запретить</button>`;
+        return `<div class="taskline"><span>${esc(x)} ${badge ? `<em>${badge}</em>` : ""}</span><div class="taskActions">${toggle}${blocked ? `<button data-exe="${esc(x)}" title="Удалить из списка" aria-label="Удалить из списка">×</button>` : ""}</div></div>`;
       })
       .join("") ||
     `<p>${web ? "Нет распознанных сайтов" : blocked ? "Список пуст" : peers.length ? "Нет подходящих задач" : "Нет связи"}</p>`;
@@ -402,6 +417,7 @@ function showTasks(id, tab = "running") {
   dialog.innerHTML = `<div class="between"><h2>${id === "class" ? "Весь класс" : esc(state.trusted[id])}</h2><button class="round" data-dismiss>${icon("close")}</button></div>
  <div class="row"><button id="running" data-tab="running"></button><button id="saved" data-tab="saved"></button><button id="sites" data-tab="sites"></button></div>
  <input id="taskSearch" placeholder="Поиск по EXE" autocomplete="off">
+ <div id="bulk" hidden><button id="bulkOn" data-bulk="on">Заблокировать всё</button><button id="bulkOff" data-bulk="off">Разблокировать всё</button></div>
  <small id="taskNote"></small><section id="taskList"></section>`;
   dialog.showModal();
   byId("taskSearch").oninput = listTasks;
@@ -507,6 +523,15 @@ document.addEventListener("click", (event) => {
     dialog.dataset.tab = d.tab;
     listTasks();
     enter(byId("taskList"));
+  }
+  if (d.remember) send("remember", { id: dialog.dataset.pc, exe: d.remember });
+  if (d.toggle || d.bulk) {
+    const id = dialog.dataset.pc;
+    send("toggle", {
+      id,
+      exe: d.toggle || null,
+      on: d.bulk ? d.bulk === "on" : !state.enforced[id]?.includes(d.toggle),
+    });
   }
   if (d.exe) {
     const id = dialog.dataset.pc;

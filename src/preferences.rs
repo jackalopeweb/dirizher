@@ -64,9 +64,10 @@ pub fn sync_pin(model: &mut Model, value: &str) -> Result<()> {
     Ok(())
 }
 pub fn check(model: &mut Model, pin: &str) -> Result<()> {
-    let Some(value) = &model.profile.pin_verifier else {
+    let Some(value) = model.pin() else {
         bail!("PIN ещё не задан");
     };
+    let bytes = decode(value)?;
     let attempts = &mut model.attempts;
     if let Some(deadline) = attempts.blocked_until
         && deadline > Instant::now()
@@ -76,7 +77,6 @@ pub fn check(model: &mut Model, pin: &str) -> Result<()> {
             (deadline - Instant::now()).as_secs() + 1
         );
     }
-    let bytes = decode(value)?;
     if valid_pin(pin) && bool::from(derive(pin, &bytes[..16])?.ct_eq(&bytes[16..])) {
         *attempts = Attempts::default();
         return Ok(());
@@ -178,7 +178,7 @@ pub fn lock(model: &mut Model) {
 }
 pub fn authorized(model: &Model) -> Result<()> {
     ensure!(
-        model.profile.pin_verifier.is_some()
+        model.pin().is_some()
             && model
                 .attempts
                 .unlocked_until
@@ -201,14 +201,11 @@ pub fn apply(model: &mut Model, request: Request) -> Result<Outcome> {
             current,
         } => {
             if model.role == Role::Student
-                && (model.profile.pin_verifier.is_some() || model.profile.startup.is_some())
+                && (model.pin().is_some() || model.profile.startup.is_some())
             {
                 authorized(model)?;
             }
-            if model.role == Role::Teacher
-                && model.profile.pin_verifier.is_some()
-                && !new_pin.is_empty()
-            {
+            if model.role == Role::Teacher && model.pin().is_some() && !new_pin.is_empty() {
                 check(model, &current)?;
             }
             let mut next = model.profile.clone();
@@ -300,6 +297,37 @@ mod tests {
             assert!(check(&mut m, "111111").is_err());
         }
         assert!(check(&mut m, "821509").is_err());
+    }
+    #[test]
+    fn local_pin_only_before_pairing() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("teacher");
+        let mut teacher = crate::store::Profile::open(&dir).unwrap();
+        teacher.pin_verifier = Some(verifier("321912").unwrap());
+        teacher.save(&dir).unwrap();
+        let s = Model::new(root.path().join("student"), Role::Student, "PC".into()).unwrap();
+        let mut m = s.lock().unwrap();
+        apply(
+            &mut m,
+            Request::Unlock {
+                current: "321912".into(),
+            },
+        )
+        .unwrap();
+        let id = hex::encode([1; 32]);
+        m.trust(&id, "A").unwrap();
+        assert!(m.trust(&hex::encode([2; 32]), "B").is_err());
+        sync_pin(&mut m, &verifier("654321").unwrap()).unwrap();
+        assert!(check(&mut m, "321912").is_err());
+        apply(
+            &mut m,
+            Request::Unlock {
+                current: "654321".into(),
+            },
+        )
+        .unwrap();
+        apply(&mut m, Request::Disconnect { id }).unwrap();
+        check(&mut m, "321912").unwrap();
     }
     #[test]
     fn shortcut_is_local_and_reversible() {
