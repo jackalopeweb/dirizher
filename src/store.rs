@@ -12,7 +12,15 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 #[derive(Serialize, Deserialize, Clone)]
+pub struct Layout {
+    pub cols: usize,
+    pub rows: usize,
+    pub slots: Vec<Option<String>>,
+}
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Profile {
+    #[serde(default)]
+    pub layout: Option<Layout>,
     #[serde(default)]
     pub sites: BTreeMap<String, std::collections::BTreeSet<String>>,
     #[serde(default)]
@@ -51,6 +59,7 @@ impl Profile {
         }
         let pair = wire::builder()?.generate_keypair()?;
         let profile = Self {
+            layout: None,
             sites: Default::default(),
             enforced: Default::default(),
             restrictions: Default::default(),

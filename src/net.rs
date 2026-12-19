@@ -172,6 +172,7 @@ fn serve(shared: &Shared, socket: TcpStream, ip: Ipv4Addr) -> Result<()> {
         s.serial += 1;
         let session = s.serial;
         let mut peer = Peer {
+            power: None,
             site: None,
             remaining: vec![],
             tasks: None,
@@ -216,10 +217,17 @@ fn teacher_session(
     let mut sent_pin = None;
     loop {
         let decision = {
-            let s = shared.lock().unwrap();
+            let mut s = shared.lock().unwrap();
             if s.retired {
                 return Ok(());
             }
+            let power = s
+                .peers
+                .get_mut(id)
+                .filter(|p| p.session == session)
+                .and_then(|p| p.power.take())
+                .filter(|(_, t)| t.elapsed() < SECOND * 6)
+                .map(|v| v.0);
             match s.peers.get(id) {
                 Some(p) if p.session == session && p.code.is_some() && s.open() => Message::Waiting,
                 Some(p)
@@ -251,6 +259,7 @@ fn teacher_session(
                         && (supports_rules || p.focus || p.showing || p.revision > 0)
                     {
                         Message::Attention {
+                            power,
                             lesson: supports_rules
                                 .then(|| crate::rules::Rules::collect(&s.profile, id)),
                             on: p.focus,
@@ -435,6 +444,7 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
                 let ip = *addr.ip();
                 if !seen.iter().any(|p: &Peer| p.ip == ip && p.id == offer.id) {
                     seen.push(Peer {
+                        power: None,
                         site: None,
                         remaining: vec![],
                         tasks: None,
@@ -497,6 +507,7 @@ fn student_loop(shared: Shared, net: Network) {
                         s.peers.remove(&id);
                         s.site = None;
                         s.remaining.clear();
+                        s.warning = None;
                         s.lesson_seen = None;
                         s.lesson = Default::default();
                         if let Err(e) = &result {
@@ -620,6 +631,7 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                     s.notice.clear();
                 }
                 Message::Attention {
+                    power,
                     on,
                     revision,
                     lesson,
@@ -628,6 +640,14 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                     && s.profile.trusted.contains_key(&peer.id)
                     && s.profile.pin_verifier.is_some() =>
                 {
+                    if let Some(restart) = power
+                        && s.warning.is_none()
+                    {
+                        s.warning = Some((restart, Instant::now(), None));
+                    }
+                    if on {
+                        s.warning = None;
+                    }
                     s.lesson_seen = lesson.as_ref().map(|_| Instant::now());
                     let rules = lesson.unwrap_or_default();
                     ensure!(rules.valid(), "Некорректные правила");
@@ -645,6 +665,7 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                     ));
                 }
                 Message::Pong if peer.online => {
+                    s.warning = None;
                     s.lesson_seen = None;
                     s.lesson = Default::default();
                     s.attention = None;

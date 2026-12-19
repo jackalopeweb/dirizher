@@ -6,6 +6,7 @@ mod lesson;
 mod loader;
 mod model;
 mod net;
+mod power;
 mod preferences;
 mod rules;
 mod spec;
@@ -86,7 +87,7 @@ fn run() -> Result<()> {
     let (w, h) = match role {
         Some(Role::Teacher) => (1030., 700.),
         Some(Role::Student) => (560., 660.),
-        None => (510., 330.),
+        None => (900., 610.),
     };
     let window = WindowBuilder::new()
         .with_title(title)
@@ -96,10 +97,7 @@ fn run() -> Result<()> {
         .with_visible(!in_tray)
         .with_window_icon(Icon::from_resource(1, None).ok())
         .with_taskbar_icon(Icon::from_resource(1, None).ok())
-        .with_min_inner_size(LogicalSize::new(
-            410.,
-            if role.is_none() { 290. } else { 470. },
-        ))
+        .with_min_inner_size(LogicalSize::new(410., 470.))
         .with_inner_size(LogicalSize::new(w, h))
         .build(&events)?;
     let html = include_str!("../ui/index.html")
@@ -139,7 +137,7 @@ fn run() -> Result<()> {
         .with_navigation_handler(move |_| first_page.replace(false))
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_ipc_handler(move |req| {
-            if req.body().len() < 1024 {
+            if req.body().len() < 16384 {
                 let _ = proxy.send_event(req.into_body());
             }
         })
@@ -147,6 +145,7 @@ fn run() -> Result<()> {
         .context(
             "Не удалось открыть интерфейс. Проверь наличие Microsoft Edge WebView2 Runtime.",
         )?;
+    let mut warning_visible = false;
     let mut last = String::new();
     let mut screens = Vec::new();
     events.run(move |event, target, control| {
@@ -178,7 +177,11 @@ fn run() -> Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                if active.as_ref().is_some_and(|s| s.tray.is_some()) {
+                if warning_visible {
+                    if let Some(s) = &active {
+                        s.shared.lock().unwrap().warning = None;
+                    }
+                } else if active.as_ref().is_some_and(|s| s.tray.is_some()) {
                     window.set_visible(false);
                     let _ = view.evaluate_script("window.lockSettings?.()");
                 } else {
@@ -187,6 +190,15 @@ fn run() -> Result<()> {
             }
             Event::UserEvent(input) => {
                 if let Some(session) = active.as_ref().filter(|s| s.tray.is_some()) {
+                    if power::handle(
+                        &session.shared,
+                        &mut warning_visible,
+                        &window,
+                        &view,
+                        &input,
+                    ) {
+                        return;
+                    }
                     let was = !screens.is_empty();
                     if input == "poll" || input == "tray:tick" || input.starts_with("release:") {
                         attention::refresh(

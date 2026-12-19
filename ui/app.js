@@ -86,6 +86,173 @@ function info(s) {
   return `<small>Этот компьютер</small><h3>${esc(s.name)}</h3>
       <p class="id">ID ${short(s.id)}</p><p>${s.addresses.map(esc).join("<br>") || "Нет подключения к сети"}</p>`;
 }
+function cardMarkup(p, s) {
+  return `<article class="card ${p.online ? "online" : ""}">
+      <div class="between"><span class="circle">${icon("pc", 23)}</span>${status(p.online)}
+      <button class="round" title="Удалить привязку" aria-label="Удалить привязку" data-forget="${p.id}">${icon("unlink", 16)}</button></div>
+      <h3><button class="rename" title="Переименовать" data-rename="${p.id}">${esc(p.name)} <span>✎</span></button></h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p>
+      <small>${p.online ? (p.version ? "v" + esc(p.version) : "v0.1 · Обнови вручную") : s.updates.scheduled ? "Проверю версию при подключении" : ""}</small>
+      ${p.transfer ? `<p class="transfer">${esc(p.transfer)}</p>` : ""}
+      ${p.site ? `<button class="siteChip" data-tasks="${p.id}" data-view="sites">${esc(siteTitle(p.site))}</button>` : ""}${p.remaining?.length ? `<p class="pendingClose">Окно открыто · ${esc(p.remaining.join(", "))}</p>` : ""}
+      <button class="task-open" data-tasks="${p.id}">Задачи ${p.tasks ? "· " + p.tasks.length : ""} ${icon("arrow", 16)}</button>${p.online && p.capable ? `<button class="focusBtn ${p.focus ? "active" : ""}" data-attention="${p.focus ? "off" : "on"}" data-peer="${p.id}">${icon("pc", 17)}${p.focus ? (p.showing ? "Снять заставку" : "Снять · отправлено") : p.showing ? "Снимаю…" : "Внимание на экран"}</button>` : ""}</article>`;
+}
+function seats(layout, items, edit = false) {
+  const visible = new Map(items.map((p) => [p.id, p]));
+  return `<div class="seats" style="--cols:${layout.cols};--rows:${layout.rows}">${layout.slots
+    .map((id, i) => {
+      const p = visible.get(id);
+      return `<button type="button" class="seat ${p ? "occupied" : ""}" ${edit ? `data-slot="${i}"` : p ? `data-desk="${id}"` : "disabled"}>${p ? `${icon("pc", 22)}<b>${esc(p.name)}</b>${edit ? "" : status(p.online)}` : edit ? i + 1 : ""}</button>`;
+    })
+    .join("")}</div>`;
+}
+function arrange() {
+  let cols = state.layout?.cols || 4,
+    rows = state.layout?.rows || Math.max(3, Math.ceil(Object.keys(state.trusted).length / cols));
+  const items = Object.entries(state.trusted).map(([id, name]) => ({ id, name }));
+  let slots = state.layout?.slots.slice() || items.map((x) => x.id);
+  slots.length = cols * rows;
+  slots = Array.from(slots, (x) => x || null);
+  dialog.className = "arrange";
+  dialog.innerHTML = `<div class="between"><h2>Расстановка ПК</h2><button class="round" data-dismiss>×</button></div><div class="row"><label>Столбцы <input id="cols" type="number" min="1" max="12" value="${cols}"></label><label>Ряды <input id="rows" type="number" min="1" max="12" value="${rows}"></label></div><small id="seatHint"></small><div id="seatMap"></div><div class="actions"><button id="resetMap">Обычный вид</button><button class="dark" id="saveMap">Сохранить</button></div>`;
+  let source = null;
+  const draw = () => {
+    source = null;
+    byId("seatMap").innerHTML = seats({ cols, rows, slots }, items, true);
+  };
+  function resize() {
+    const c = byId("cols").valueAsNumber,
+      r = byId("rows").valueAsNumber;
+    const ok =
+      Number.isInteger(c) &&
+      Number.isInteger(r) &&
+      c >= 1 &&
+      r >= 1 &&
+      c <= 12 &&
+      r <= 12 &&
+      c * r >= items.length;
+    byId("saveMap").disabled = !ok;
+    byId("seatHint").textContent = ok
+      ? "Перетащи ПК или выбери два места"
+      : "Выбери от 1 до 12 рядов и столбцов с местами для всех ПК";
+    if (!ok) return;
+    const next = Array(c * r).fill(null),
+      extra = [];
+    slots.forEach((v, i) => {
+      if (!v) return;
+      const x = i % cols,
+        y = Math.floor(i / cols);
+      if (x < c && y < r) next[y * c + x] = v;
+      else extra.push(v);
+    });
+    for (const v of extra) next[next.indexOf(null)] = v;
+    cols = c;
+    rows = r;
+    slots = next;
+    draw();
+  }
+  const map = byId("seatMap");
+  function move(to) {
+    if (source === null) {
+      if (slots[to]) {
+        source = to;
+        map.querySelector(`[data-slot="${to}"]`).classList.add("picked");
+      }
+      return;
+    }
+    [slots[source], slots[to]] = [slots[to], slots[source]];
+    draw();
+  }
+  map.onclick = (e) => {
+    const el = e.target.closest("[data-slot]");
+    if (el) move(+el.dataset.slot);
+  };
+  map.onpointerdown = (e) => {
+    const el = e.target.closest(".occupied");
+    if (!el || e.button !== 0) return;
+    const from = +el.dataset.slot;
+    let drag = false;
+    el.setPointerCapture(e.pointerId);
+    el.onpointermove = (v) => {
+      if (Math.hypot(v.clientX - e.clientX, v.clientY - e.clientY) > 5) drag = true;
+      if (drag) {
+        el.style.zIndex = 5;
+        el.style.pointerEvents = "none";
+        el.style.transform = `translate(${v.clientX - e.clientX}px,${v.clientY - e.clientY}px)`;
+      }
+    };
+    el.onpointercancel = () => draw();
+    el.onpointerup = (v) => {
+      el.onpointermove = null;
+      if (!drag) return;
+      const to = document.elementFromPoint(v.clientX, v.clientY)?.closest("[data-slot]");
+      if (to) {
+        source = from;
+        move(+to.dataset.slot);
+      } else draw();
+    };
+  };
+  byId("cols").oninput = byId("rows").oninput = resize;
+  byId("saveMap").onclick = () => {
+    send("layout", { cols, rows, slots });
+    dialog.close();
+  };
+  byId("resetMap").onclick = () => {
+    send("layout", { cols: 0, rows: 0, slots: [] });
+    dialog.close();
+  };
+  resize();
+  dialog.showModal();
+}
+function choosePower(restart) {
+  const pcs = Object.values(state.peers).filter(
+    (p) => p.online && state.trusted[p.id] && /^(?:0\.(?:[7-9]|\d{2,})\.|[1-9])/.test(p.version || ""),
+  );
+  const title = restart ? "Перезагрузить" : "Выключить";
+  dialog.className = "power";
+  dialog.innerHTML = `<h2>${title} ПК</h2>${pcs.length ? `<label><input id="whole" type="checkbox"> Весь класс в сети · ${pcs.length}</label><section>${pcs.map((p, i) => `<label><input type="checkbox" data-index="${i}"> ${esc(state.trusted[p.id])}</label>`).join("")}</section>` : "<p>Нет подключённых ПК с версией 0.7.0 или новее.</p>"}<div class="actions"><button data-dismiss>Отмена</button><button id="nextPower" class="dark" disabled>Далее</button></div>`;
+  dialog.showModal();
+  if (!pcs.length) return;
+  const checks = [...dialog.querySelectorAll("[data-index]")];
+  dialog.onchange = (e) => {
+    if (!byId("whole")) return;
+    if (e.target === byId("whole")) checks.forEach((c) => (c.checked = e.target.checked));
+    byId("whole").checked = checks.every((c) => c.checked);
+    byId("nextPower").disabled = !checks.some((c) => c.checked);
+  };
+  byId("nextPower").onclick = () => {
+    const chosen = checks.filter((c) => c.checked).map((c) => pcs[c.dataset.index]);
+    const targets = Object.fromEntries(chosen.map((p) => [p.id, p.session]));
+    dialog.innerHTML = `<h2>${title} ПК · ${chosen.length}?</h2><p>${chosen.map((p) => esc(state.trusted[p.id])).join(", ")}</p><p>У учеников будет 30 секунд на отмену.</p><div class="actions"><button data-dismiss autofocus>Отмена</button><button id="confirmPower" class="danger">${title}</button></div>`;
+    byId("confirmPower").onclick = () => {
+      send("power", { targets, restart });
+      dialog.close();
+    };
+  };
+}
+window.powerWarning = (restart) => {
+  window.clearPrivateFields();
+  clearTimeout(lockTimer);
+  delete dialog.dataset.pc;
+  dialog.className = "power";
+  dialog.innerHTML = `<h2>${restart ? "Перезагрузка" : "Выключение"} через <span id="secondsLeft">30</span> с</h2><p>Педагог отправил команду. Сохрани свою работу.</p><button class="dark" id="cancelPower">Отменить</button>`;
+  if (!dialog.open) dialog.showModal();
+  const cancel = () => window.ipc.postMessage("power:cancel");
+  byId("cancelPower").onclick = cancel;
+  dialog.oncancel = (e) => {
+    e.preventDefault();
+    cancel();
+  };
+  requestAnimationFrame(() => {
+    if (dialog.open && byId("secondsLeft")) window.ipc.postMessage("power:shown");
+  });
+};
+window.powerTime = (n) => {
+  if (byId("secondsLeft")) byId("secondsLeft").textContent = n;
+};
+window.powerDone = () => {
+  dialog.oncancel = null;
+  dialog.close();
+};
 function teacher(s) {
   const peers = Object.values(s.peers);
   const known = Object.entries(s.trusted).map(([id, name]) => ({ id, ...s.peers[id], name }));
@@ -120,19 +287,9 @@ function teacher(s) {
         .join("")}</div>`
     : "";
   let content = "";
-  if (items.length) {
-    content = `<div class="cards">${items
-      .map(
-        (p) => `<article class="card ${p.online ? "online" : ""}">
-      <div class="between"><span class="circle">${icon("pc", 23)}</span>${status(p.online)}
-      <button class="round" title="Удалить привязку" aria-label="Удалить привязку" data-forget="${p.id}">${icon("unlink", 16)}</button></div>
-      <h3><button class="rename" title="Переименовать" data-rename="${p.id}">${esc(p.name)} <span>✎</span></button></h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p>
-      <small>${p.online ? (p.version ? "v" + esc(p.version) : "v0.1 · Обнови вручную") : s.updates.scheduled ? "Проверю версию при подключении" : ""}</small>
-      ${p.transfer ? `<p class="transfer">${esc(p.transfer)}</p>` : ""}
-      ${p.site ? `<button class="siteChip" data-tasks="${p.id}" data-view="sites">${esc(siteTitle(p.site))}</button>` : ""}${p.remaining?.length ? `<p class="pendingClose">Окно открыто · ${esc(p.remaining.join(", "))}</p>` : ""}
-      <button class="task-open" data-tasks="${p.id}">Задачи ${p.tasks ? "· " + p.tasks.length : ""} ${icon("arrow", 16)}</button>${p.online && p.capable ? `<button class="focusBtn ${p.focus ? "active" : ""}" data-attention="${p.focus ? "off" : "on"}" data-peer="${p.id}">${icon("pc", 17)}${p.focus ? (p.showing ? "Снять заставку" : "Снять · отправлено") : p.showing ? "Снимаю…" : "Внимание на экран"}</button>` : ""}</article>`,
-      )
-      .join("")}</div>`;
+  if (s.layout) content = seats(s.layout, items);
+  else if (items.length) {
+    content = `<div class="cards">${items.map((p) => cardMarkup(p, s)).join("")}</div>`;
   } else if (!pending.length) {
     if (known.length)
       content = `<div class="center">${illustration()}<h2>${filter === "on" ? "Никто не в сети" : "Все компьютеры в сети"}</h2><button data-filter="all">Показать все ПК</button></div>`;
@@ -142,7 +299,7 @@ function teacher(s) {
       ${s.seconds ? "<button data-help>Как подключиться</button>" : `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>`}</div>`;
   }
   return `<div class="top">${side}<section class="board"><div class="between"><h1 class="title"><b>Мой</b> класс</h1>
-    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div><div class="lessonBar"><button data-tasks="class">${icon("grid", 17)}Правила класса</button>${controls}</div>${timer}${requests}${content}</section></div>`;
+    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div><div class="lessonBar"><button data-tasks="class">${icon("grid", 17)}Правила класса</button>${controls}<button data-tasks="class" data-view="saved">Приложения</button><button data-power="off">Выключить ПК</button><button data-power="restart">Перезагрузить</button><button data-arrange>${icon("grid", 16)} Сетка</button></div>${timer}${requests}${content}</section></div>`;
 }
 function student(s) {
   const id = s.selected;
@@ -244,7 +401,7 @@ ${!teacher && !first ? `<div class="manage">${state.trusted[state.selected] ? '<
   dialog.className = "preferences";
   dialog.innerHTML = `<form data-mode="${mode}" autocomplete="off">${content}<p id="prefError" role="alert"></p>
 <div class="actions">${!waiting && !(settings && first) ? '<button type="button" class="light" data-dismiss>Отмена</button>' : ""}
-<button type="${waiting ? "button" : "submit"}" ${waiting ? "data-dismiss" : ""} class="${settings || auth || waiting ? "dark" : "danger"}">${label}</button></div>${settings ? credit : ""}</form>`;
+<button type="${waiting ? "button" : "submit"}" ${waiting ? "data-dismiss" : ""} class="${settings || auth || waiting ? "dark" : "danger"}">${label}</button></div></form>`;
   if (!dialog.open) dialog.showModal();
   if (settings && !first) {
     const form = dialog.querySelector("form");
@@ -314,6 +471,7 @@ dialog.addEventListener("close", () => {
   clearTimeout(lockTimer);
   window.ipc.postMessage("lock");
   dialog.className = "";
+  dialog.onchange = null;
 });
 dialog.addEventListener("cancel", (e) => {
   if (!state.protected && state.startup === null && dialog.querySelector("[data-mode=save]"))
@@ -486,10 +644,39 @@ function renderPage(s, force = false) {
       for (const el of root.querySelectorAll(
         ".lessonBar,.ticker,.requests,.alert,.siteChip,.pendingClose,.card",
       )) {
+        if (el.classList.contains("closing")) continue;
         const key = blockKey(el);
         sizes.set(key, el.getBoundingClientRect().height);
       }
+    const outgoing =
+      sizes.has("ticker") && !s.seconds ? [...root.querySelectorAll(".ticker,.requests")] : [];
     root.innerHTML = markup;
+    if (outgoing.length) {
+      const anchor = root.querySelector(".lessonBar");
+      const gap = parseFloat(getComputedStyle(anchor.parentElement).rowGap);
+      anchor.after(...outgoing);
+      for (const block of outgoing) {
+        block.inert = true;
+
+        block.className = block.querySelector("#time") ? "ticker closing" : "requests closing";
+        block.querySelector("#time")?.removeAttribute("id");
+        block.querySelectorAll("button").forEach((b) => (b.disabled = true));
+        const h = block.getBoundingClientRect().height;
+        block.animate(
+          [
+            { height: h + "px", opacity: 1, overflow: "clip" },
+            {
+              height: "0px",
+              paddingBlock: "0px",
+              marginBottom: -gap + "px",
+              opacity: 0,
+              overflow: "clip",
+            },
+          ],
+          { duration: 340, easing: "cubic-bezier(.42,0,.2,1)", fill: "forwards" },
+        ).onfinish = () => block.remove();
+      }
+    }
     if (sizes.size) expandBlocks(sizes);
     if (scroll && root.querySelector(".cards")) root.querySelector(".cards").scrollTop = scroll;
     root.querySelector("header").onmousedown = caption.onmousedown;
@@ -511,6 +698,21 @@ document.addEventListener("click", (event) => {
   if (!b) return;
   if (pending) return;
   const d = b.dataset;
+  if ("arrange" in d) return arrange();
+  if (d.power) return choosePower(d.power === "restart");
+  if (d.desk) {
+    const id = d.desk;
+    dialog.className = "desk";
+    dialog.innerHTML =
+      '<button data-dismiss class="round">×</button>' +
+      cardMarkup({ id, ...state.peers[id], name: state.trusted[id] }, state);
+    dialog.showModal();
+    return;
+  }
+  if (dialog.classList.contains("desk") && !("dismiss" in d)) {
+    dialog.className = "";
+    if (d.attention) dialog.close();
+  }
   if (d.role) return pick(b);
   if (d.attention) send("attention", { on: d.attention === "on", id: d.peer || null });
   if (d.tasks) showTasks(d.tasks, d.view);
@@ -699,7 +901,7 @@ window.roleReady = async (s) => {
     }).finished;
   await morph(start, full, 320);
   window.ipc.postMessage("role:fit");
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
   state = undefined;
   filter = "all";
   previous = lastPage = "";

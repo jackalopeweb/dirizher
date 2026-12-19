@@ -66,6 +66,8 @@ pub enum Message {
     },
     Attention {
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        power: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         lesson: Option<crate::rules::Rules>,
         on: bool,
         revision: u64,

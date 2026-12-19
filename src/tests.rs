@@ -166,6 +166,7 @@ fn protects_private_data_and_rejects_stale_ui() {
     m.peers.insert(
         id.clone(),
         model::Peer {
+            power: None,
             site: None,
             remaining: vec![],
             tasks: None,
@@ -268,4 +269,55 @@ fn thirty_simultaneous_clients() {
     assert!(cards.values().all(|p| p["online"] == true));
     drop(connected);
     teacher.wait(|v| v["peers"].as_object().unwrap().is_empty());
+}
+#[test]
+fn layout_keeps_empty_seats_and_rejects_duplicate_ids() {
+    let temp = tempfile::tempdir().unwrap();
+    let new = || Model::new(temp.path().into(), Role::Teacher, "Room".into()).unwrap();
+    let id = hex::encode([1; 32]);
+    let mut slots = vec![None; 12];
+    slots[6] = Some(id.clone());
+    {
+        let shared = new();
+        let mut m = shared.lock().unwrap();
+        m.trust(&id, "Desk").unwrap();
+        m.apply(Action::Layout {
+            cols: 4,
+            rows: 3,
+            slots: slots.clone(),
+        })
+        .unwrap();
+        slots[0] = Some(id.clone());
+        assert!(
+            m.apply(Action::Layout {
+                cols: 4,
+                rows: 3,
+                slots
+            })
+            .is_err()
+        );
+        assert!(
+            m.apply(Action::Power {
+                targets: std::collections::BTreeMap::from([(id.clone(), 1)]),
+                restart: true
+            })
+            .is_err()
+        );
+    }
+    let shared = new();
+    let mut m = shared.lock().unwrap();
+    assert_eq!(
+        m.profile.layout.as_ref().unwrap().slots[6],
+        Some(id.clone())
+    );
+    m.apply(Action::Forget { id }).unwrap();
+    assert!(
+        m.profile
+            .layout
+            .as_ref()
+            .unwrap()
+            .slots
+            .iter()
+            .all(Option::is_none)
+    );
 }

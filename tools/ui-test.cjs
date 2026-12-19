@@ -71,6 +71,8 @@ async function shot(page, name) {
   await shot(s, "student");
   await t.click("[data-help]");
   await t.locator("dialog[open]").waitFor();
+  if ((await t.locator("dialog .credit a").getAttribute("href")) !== "https://jackalope-design.ru/")
+    throw Error("Missing credit");
   await t.click("[data-dismiss]");
   await t.hover('[data-win="max"]');
   await wait(250);
@@ -87,8 +89,7 @@ async function shot(page, name) {
   )
     throw Error("Missing button glow");
   await t.click("[data-settings]");
-  if ((await t.locator("dialog .credit a").getAttribute("href")) !== "https://jackalope-design.ru/")
-    throw Error("Credit");
+  if (await t.locator("dialog .credit").count()) throw Error("Settings credit");
   await t.click("dialog [data-role=student]");
   await t.fill("[name=current]", "111111");
   await t.click("dialog button[type=submit]");
@@ -135,6 +136,9 @@ async function shot(page, name) {
   await s.getByText("Подключено", { exact: true }).waitFor();
   await t.waitForSelector(".online");
   await t.click('[data-action="close"]');
+  await t.waitForSelector(".ticker.closing", { state: "attached" });
+  await t.waitForSelector(".ticker", { state: "detached" });
+  console.log("Reverse animation PASS");
   await t.waitForSelector('[data-action="open"]');
   console.log("both applications connected");
   await shot(t, "teacher-online");

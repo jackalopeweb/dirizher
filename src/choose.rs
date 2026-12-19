@@ -1,10 +1,7 @@
 use super::*;
 use anyhow::ensure;
 use std::{fs, path::Path};
-use tao::{
-    dpi::PhysicalPosition, event_loop::EventLoopProxy, platform::windows::WindowExtWindows,
-    window::Window,
-};
+use tao::{event_loop::EventLoopProxy, platform::windows::WindowExtWindows, window::Window};
 use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
 
 impl Role {
@@ -209,38 +206,4 @@ pub fn corners(window: &Window) {
 }
 pub fn fit(window: &Window, role: Role) {
     window.set_title(role.title());
-    window.set_min_inner_size(Some(LogicalSize::new(410., 470.)));
-    if window.is_maximized() {
-        return;
-    }
-    let before = window.outer_size();
-    let pos = window.outer_position().ok();
-    let size = if role == Role::Teacher {
-        LogicalSize::new(1030., 700.)
-    } else {
-        LogicalSize::new(560., 660.)
-    };
-    let mut physical = size.to_physical::<u32>(window.scale_factor());
-    if let Some(m) = window.current_monitor() {
-        physical.height = physical.height.min(m.size().height.saturating_sub(80));
-        physical.width = physical.width.min(m.size().width.saturating_sub(32));
-    }
-    window.set_inner_size(physical);
-    if let Some(pos) = pos {
-        let mut x = pos.x + (before.width as i32 - physical.width as i32) / 2;
-        let mut y = pos.y + (before.height as i32 - physical.height as i32) / 2;
-        if let Some(m) = window.current_monitor() {
-            let origin = m.position();
-            x = x.clamp(
-                origin.x,
-                origin.x + m.size().width.saturating_sub(physical.width) as i32,
-            );
-            y = y.clamp(
-                origin.y,
-                origin.y + m.size().height.saturating_sub(physical.height + 50) as i32,
-            );
-        }
-        window.set_outer_position(PhysicalPosition::new(x, y));
-    }
-    corners(window);
 }

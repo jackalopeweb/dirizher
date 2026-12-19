@@ -11,6 +11,8 @@ pub type Shared = Arc<Mutex<Model>>;
 
 #[derive(Clone, Serialize)]
 pub struct Peer {
+    #[serde(skip)]
+    pub power: Option<(bool, Instant)>,
     pub capable: bool,
     pub focus: bool,
     pub showing: bool,
@@ -36,6 +38,15 @@ pub struct Peer {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    Power {
+        targets: BTreeMap<String, u64>,
+        restart: bool,
+    },
+    Layout {
+        cols: usize,
+        rows: usize,
+        slots: Vec<Option<String>>,
+    },
     Toggle {
         id: String,
         exe: Option<String>,
@@ -84,6 +95,8 @@ pub enum Action {
 
 #[derive(Serialize)]
 pub struct Model {
+    #[serde(skip)]
+    pub warning: Option<(bool, Instant, Option<Instant>)>,
     #[serde(skip)]
     pub retired: bool,
     #[serde(skip)]
@@ -138,6 +151,7 @@ impl Model {
             None
         };
         let m = Self {
+            warning: None,
             local_pin,
             attempts: Default::default(),
             updates: Default::default(),
@@ -176,6 +190,7 @@ impl Model {
     }
     pub fn snapshot(&self) -> String {
         let mut data = serde_json::to_value(self).expect("model is serializable");
+        data["layout"] = serde_json::json!(self.profile.layout);
         data["trusted"] = serde_json::json!(self.profile.trusted);
         data["enforced"] = serde_json::json!(self.profile.enforced);
         data["sites"] = serde_json::json!(self.profile.sites);
@@ -200,6 +215,20 @@ impl Model {
             );
             crate::preferences::lock(self);
         }
+        if self.role == Role::Teacher
+            && !next.trusted.contains_key(id)
+            && let Some(layout) = &mut next.layout
+        {
+            if !layout.slots.contains(&None) && layout.rows < 12 {
+                layout.rows += 1;
+                layout.slots.resize(layout.cols * layout.rows, None);
+            }
+            if let Some(slot) = layout.slots.iter_mut().find(|x| x.is_none()) {
+                *slot = Some(id.into());
+            } else {
+                next.layout = None;
+            }
+        }
         next.trusted.insert(id.into(), name.into());
         next.save(&self.dir)?;
         self.profile = next;
@@ -209,6 +238,53 @@ impl Model {
         use Action::*;
         self.notice.clear();
         match (self.role, a) {
+            (Role::Teacher, Power { targets, restart }) => {
+                ensure!(
+                    !targets.is_empty()
+                        && targets.iter().all(|(id, session)| self
+                            .profile
+                            .trusted
+                            .contains_key(id)
+                            && self.peers.get(id).is_some_and(|p| p.online
+                                && p.session == *session
+                                && p.version.as_ref().is_some_and(|v| semver::Version::parse(v)
+                                    .is_ok_and(|v| v >= semver::Version::new(0, 7, 0))))),
+                    "Состав класса изменился. Выбери ПК заново."
+                );
+                for id in targets.keys() {
+                    let p = self.peers.get_mut(id).unwrap();
+                    p.focus = false;
+                    p.revision += 1;
+                    p.power = Some((restart, Instant::now()));
+                }
+                self.notice = format!("Команда поставлена на отправку · {} ПК", targets.len());
+            }
+
+            (Role::Teacher, Layout { cols, rows, slots }) => {
+                let mut next = self.profile.clone();
+                if cols == 0 && rows == 0 {
+                    next.layout = None;
+                } else {
+                    ensure!(
+                        (1..=12).contains(&cols)
+                            && (1..=12).contains(&rows)
+                            && cols * rows == slots.len(),
+                        "Проверь размер сетки"
+                    );
+                    let mut ids = std::collections::BTreeSet::new();
+                    ensure!(
+                        slots
+                            .iter()
+                            .flatten()
+                            .all(|id| next.trusted.contains_key(id) && ids.insert(id))
+                            && ids.len() == next.trusted.len(),
+                        "Состав класса изменился. Открой сетку заново."
+                    );
+                    next.layout = Some(crate::store::Layout { cols, rows, slots });
+                }
+                next.save(&self.dir)?;
+                self.profile = next;
+            }
             (Role::Teacher, Attention { id, on }) => {
                 ensure!(self.profile.pin_verifier.is_some(), "Сначала задай PIN");
                 for p in self.peers.values_mut().filter(|p| {
@@ -278,6 +354,13 @@ impl Model {
                 ensure!(self.profile.trusted.contains_key(&id), "ПК уже отключён");
                 let mut next = self.profile.clone();
                 next.trusted.remove(&id);
+                if let Some(layout) = &mut next.layout {
+                    for slot in &mut layout.slots {
+                        if slot.as_ref() == Some(&id) {
+                            *slot = None;
+                        }
+                    }
+                }
                 next.restrictions.remove(&id);
                 next.sites.remove(&id);
                 next.enforced.remove(&id);
