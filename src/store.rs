@@ -22,6 +22,8 @@ pub struct Profile {
     #[serde(default)]
     pub layout: Option<Layout>,
     #[serde(default)]
+    pub policies: BTreeMap<String, crate::rules::Policy>,
+    #[serde(default)]
     pub sites: BTreeMap<String, std::collections::BTreeSet<String>>,
     #[serde(default)]
     pub enforced: BTreeMap<String, std::collections::BTreeSet<String>>,
@@ -60,6 +62,7 @@ impl Profile {
         let pair = wire::builder()?.generate_keypair()?;
         let profile = Self {
             layout: None,
+            policies: Default::default(),
             sites: Default::default(),
             enforced: Default::default(),
             restrictions: Default::default(),

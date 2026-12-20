@@ -47,6 +47,7 @@ fn image(hwnd: HWND) -> Option<(u32, String)> {
 unsafe extern "system" fn collect(hwnd: HWND, ptr: isize) -> i32 {
     unsafe {
         if IsWindowVisible(hwnd) != 0
+            && GetWindowTextLengthW(hwnd) > 0
             && GetWindow(hwnd, GW_OWNER).is_null()
             && GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as i32 == 0
         {
@@ -54,6 +55,88 @@ unsafe extern "system" fn collect(hwnd: HWND, ptr: isize) -> i32 {
         }
     }
     1
+}
+pub fn visible() -> Vec<(HWND, u32, String)> {
+    let mut handles: Vec<HWND> = vec![];
+    unsafe {
+        EnumWindows(Some(collect), &mut handles as *mut _ as isize);
+    }
+    handles
+        .into_iter()
+        .filter_map(|h| image(h).map(|(pid, path)| (h, pid, path)))
+        .collect()
+}
+type View = (usize, i32, Instant);
+type Current = std::sync::Arc<std::sync::Mutex<Option<View>>>;
+fn cover_loop(shared: Shared, current: Current) {
+    unsafe {
+        let label: Vec<u16> = "Сайт недоступен на уроке\0".encode_utf16().collect();
+        let panel = CreateWindowExW(
+            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            windows_sys::w!("STATIC"),
+            label.as_ptr(),
+            WS_POPUP | 0x201,
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        );
+        if panel.is_null() {
+            return;
+        }
+        let mut last = None;
+        loop {
+            let mut msg = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&msg);
+            }
+            let view = *current.lock().unwrap();
+            let m = shared.lock().unwrap();
+            if m.retired {
+                break;
+            }
+            let needed = active(&m) && m.site.as_ref().is_some_and(|host| m.lesson.covers(host));
+            drop(m);
+            let hwnd = GetForegroundWindow();
+            let mut rect = std::mem::zeroed();
+            let mut point = std::mem::zeroed();
+            let area = view.and_then(|(id, offset, t)| {
+                if !needed
+                    || id != hwnd as usize
+                    || t.elapsed() > Duration::from_secs(2)
+                    || GetClientRect(hwnd, &mut rect) == 0
+                    || windows_sys::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut point) == 0
+                    || rect.bottom <= offset
+                    || IsIconic(hwnd) != 0
+                {
+                    return None;
+                }
+                Some((point.x, point.y + offset, rect.right, rect.bottom - offset))
+            });
+            if last != area {
+                if let Some((x, y, w, h)) = area {
+                    SetWindowPos(
+                        panel,
+                        HWND_TOPMOST,
+                        x,
+                        y,
+                        w,
+                        h,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                } else {
+                    ShowWindow(panel, SW_HIDE);
+                }
+                last = area;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        DestroyWindow(panel);
+    }
 }
 fn windows_loop(shared: Shared) {
     let system = std::env::var("WINDIR")
@@ -68,27 +151,43 @@ fn windows_loop(shared: Shared) {
             if m.retired {
                 return;
             }
-            if !active(&m) || m.lesson.apps.is_empty() {
+            if !active(&m)
+                || (m.lesson.apps.is_empty() && !m.lesson.policies.iter().any(|p| p.only_apps))
+            {
                 sent.clear();
                 m.remaining.clear();
                 continue;
             }
-            m.lesson.apps.clone()
+            m.lesson.clone()
         };
-        let mut handles: Vec<HWND> = vec![];
-        unsafe {
-            EnumWindows(Some(collect), &mut handles as *mut _ as isize);
-        }
         let mut present = BTreeSet::new();
         let mut remaining = BTreeSet::new();
-        for hwnd in handles {
-            let Some((pid, path)) = image(hwnd) else {
-                continue;
-            };
+        for (hwnd, pid, path) in visible() {
             let Some(name) = path.rsplit('\\').next() else {
                 continue;
             };
-            if !targets.contains(name) || path.starts_with(&system) || !crate::rules::app(name) {
+            if path.starts_with(&system)
+                || (!crate::rules::app(name) && !crate::rules::browser(name))
+            {
+                continue;
+            }
+            if !targets.apps.contains(name) {
+                if targets.minimize(name)
+                    && unsafe {
+                        IsIconic(hwnd) == 0
+                            && GetWindowLongW(hwnd, GWL_STYLE) & WS_MINIMIZEBOX as i32 != 0
+                    }
+                {
+                    let m = shared.lock().unwrap();
+                    if active(&m)
+                        && m.lesson.minimize(name)
+                        && image(hwnd).is_some_and(|v| v.0 == pid)
+                    {
+                        unsafe {
+                            ShowWindowAsync(hwnd, SW_SHOWMINNOACTIVE);
+                        }
+                    }
+                }
                 continue;
             }
             let key = (pid, hwnd as usize, name.to_owned());
@@ -136,7 +235,7 @@ fn site(raw: &str) -> Option<String> {
     }
     crate::rules::domain(host).then(|| host.into())
 }
-fn inspect(ui: &IUIAutomation) -> Option<String> {
+fn inspect(ui: &IUIAutomation) -> Option<(String, View)> {
     unsafe {
         let hwnd = GetForegroundWindow();
         let (_, path) = image(hwnd)?;
@@ -164,6 +263,7 @@ fn inspect(ui: &IUIAutomation) -> Option<String> {
             )
             .ok()?;
         let bar = root.FindFirst(TreeScope_Descendants, &condition).ok();
+        let address_bar = bar.is_some();
         let doc = if let Some(bar) = bar {
             if bar.CurrentHasKeyboardFocus().ok()?.as_bool()
                 || bar.CurrentControlType().ok()? != UIA_EditControlTypeId
@@ -188,14 +288,29 @@ fn inspect(ui: &IUIAutomation) -> Option<String> {
         if hwnd != GetForegroundWindow() || address.contains(char::is_whitespace) {
             return None;
         }
-        if address.contains("://") {
+        let bounds = doc.CurrentBoundingRectangle().ok()?;
+        let mut origin = std::mem::zeroed();
+        if windows_sys::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut origin) == 0 {
+            return None;
+        }
+        let offset = (if address_bar {
+            bounds.bottom
+        } else {
+            bounds.top
+        } - origin.y)
+            .max(0);
+        let host = if address.contains("://") {
             site(&address)
         } else {
             site(&format!("https://{address}"))
-        }
+        }?;
+        Some((host, (hwnd as usize, offset, Instant::now())))
     }
 }
 pub fn start(shared: Shared) {
+    let current = Current::default();
+    let (c, m) = (current.clone(), shared.clone());
+    thread::spawn(move || cover_loop(m, c));
     let app = shared.clone();
     thread::spawn(move || windows_loop(app));
     thread::spawn(move || unsafe {
@@ -206,7 +321,7 @@ pub fn start(shared: Shared) {
             CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
         {
             loop {
-                thread::sleep(Duration::from_millis(950));
+                thread::sleep(Duration::from_millis(480));
                 {
                     let mut m = shared.lock().unwrap();
                     if m.retired {
@@ -220,7 +335,8 @@ pub fn start(shared: Shared) {
                 let host = inspect(&ui);
                 let mut m = shared.lock().unwrap();
                 if active(&m) {
-                    m.site = host
+                    m.site = host.as_ref().map(|x| x.0.clone());
+                    *current.lock().unwrap() = host.map(|x| x.1);
                 }
             }
         }

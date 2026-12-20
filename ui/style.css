@@ -1128,8 +1128,10 @@ body {
   inset: 0;
   overflow: auto;
   border-radius: 42px;
+  clip-path: inset(0 round 42px);
 }
 html.maximized body {
+  clip-path: none;
   border-radius: 0;
 }
 .maximized .grip {
@@ -1395,7 +1397,7 @@ main header {
 .seats {
   display: grid;
   grid-template-columns: repeat(var(--cols), minmax(116px, 1fr));
-  grid-template-rows: repeat(var(--rows), minmax(94px, 1fr));
+  grid-template-rows: repeat(var(--rows), minmax(110px, 1fr));
   gap: 10px;
   overflow: auto;
   min-height: 0;
@@ -1509,4 +1511,72 @@ dialog.arrange {
   .lessonBar > button[data-tasks] svg {
     display: none;
   }
+}
+.powerPair,
+.quick {
+  display: flex;
+  gap: 5px;
+}
+.powerPair {
+  margin-left: auto;
+}
+.powerPair button,
+.quick button,
+.card [data-bulk] {
+  background: white;
+  padding: 0;
+  width: 36px;
+  height: 36px;
+  min-height: 0;
+  border-radius: 50%;
+}
+.quick button,
+.card [data-bulk] {
+  background: #f2f2fa;
+}
+.quick button.dark,
+.tabs button.dark {
+  background: var(--ink);
+  color: white;
+}
+.lessonBar button:disabled,
+[data-bulk]:disabled,
+[data-mode]:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+article.seat {
+  align-items: center;
+  justify-content: center;
+  padding: 5px;
+}
+.seat [data-desk] {
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  padding: 0;
+  width: 100%;
+  min-height: 42px;
+  gap: 2px;
+  flex: 1;
+}
+.tabs {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tabs button,
+#linkRow button {
+  font-size: 13px;
+  padding: 0 12px;
+  min-height: 39px;
+}
+#linkRow input {
+  min-width: 0;
+  flex: 1;
+}
+.taskline [aria-pressed="true"] {
+  background: var(--yellow);
+}
+[hidden] {
+  display: none !important;
 }

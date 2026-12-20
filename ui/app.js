@@ -45,6 +45,9 @@ const glyphs = {
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   pc: "M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M12 17v4M8 21h8",
   offline: "M4 4l16 16M2 8l2-1M8 5q8-2 14 3M5.5 12q2-2 3.5-2M14 10q3 .5 4.5 2M9 16q3-3 6 0M12 19h.1",
+  unlock: "M7 10V7a5 5 0 0 1 10-1M5 10h14v11H5zM12 14v3",
+  power: "M12 2v10M6 5a9 9 0 1 0 12 0",
+  restart: "M20 5v6h-6M20 11a8 8 0 1 0-1 6",
   lock: "M7 10V7a5 5 0 1 1 10 0v3M5 10h14v11H5zM12 14v3",
   unlink:
     "M9 15l6-6M11 5l2-2a5.65 5.65 0 0 1 8 8l-2 2M13 19l-2 2a5.65 5.65 0 0 1-8-8l2-2M3 3l3 3M18 18l3 3",
@@ -88,19 +91,75 @@ function info(s) {
 }
 function cardMarkup(p, s) {
   return `<article class="card ${p.online ? "online" : ""}">
-      <div class="between"><span class="circle">${icon("pc", 23)}</span>${status(p.online)}
+      <div class="between"><span class="circle">${icon("pc", 23)}</span>${status(p.online)}${quick(p.id)}
       <button class="round" title="Удалить привязку" aria-label="Удалить привязку" data-forget="${p.id}">${icon("unlink", 16)}</button></div>
       <h3><button class="rename" title="Переименовать" data-rename="${p.id}">${esc(p.name)} <span>✎</span></button></h3><p>${p.online ? esc(p.ip) : "ID " + short(p.id)}</p>
       <small>${p.online ? (p.version ? "v" + esc(p.version) : "v0.1 · Обнови вручную") : s.updates.scheduled ? "Проверю версию при подключении" : ""}</small>
       ${p.transfer ? `<p class="transfer">${esc(p.transfer)}</p>` : ""}
       ${p.site ? `<button class="siteChip" data-tasks="${p.id}" data-view="sites">${esc(siteTitle(p.site))}</button>` : ""}${p.remaining?.length ? `<p class="pendingClose">Окно открыто · ${esc(p.remaining.join(", "))}</p>` : ""}
-      <button class="task-open" data-tasks="${p.id}">Задачи ${p.tasks ? "· " + p.tasks.length : ""} ${icon("arrow", 16)}</button>${p.online && p.capable ? `<button class="focusBtn ${p.focus ? "active" : ""}" data-attention="${p.focus ? "off" : "on"}" data-peer="${p.id}">${icon("pc", 17)}${p.focus ? (p.showing ? "Снять заставку" : "Снять · отправлено") : p.showing ? "Снимаю…" : "Внимание на экран"}</button>` : ""}</article>`;
+      <button class="task-open" data-tasks="${p.id}">Приложения ${p.tasks ? "· " + p.tasks.length : ""} ${icon("arrow", 16)}</button>${p.online && p.capable ? `<button class="focusBtn ${p.focus ? "active" : ""}" data-attention="${p.focus ? "off" : "on"}" data-peer="${p.id}">${icon("pc", 17)}${p.focus ? (p.showing ? "Снять заставку" : "Снять · отправлено") : p.showing ? "Снимаю…" : "Внимание на экран"}</button>` : ""}</article>`;
+}
+function bulkButton(id, on, compact = false) {
+  const saved = state.restrictions[id] || [],
+    active = state.enforced[id] || [];
+  const title =
+    (on ? "Заблокировать" : "Разрешить") +
+    " приложения из списка" +
+    (id === "class" ? " класса" : " ПК");
+  return `<button title="${title}" aria-label="${title}" data-scope="${id}" data-bulk="${on ? "on" : "off"}" ${!saved.length || (on ? active.length === saved.length : !active.length) ? "disabled" : ""}>${icon(on ? "lock" : "unlock", 17)}${compact ? "" : "Приложения"}</button>`;
+}
+function quick(id) {
+  return bulkButton(id, !state.enforced[id]?.length, true);
+}
+function policyFor(id) {
+  return structuredClone(
+    state.policies[id] || {
+      denied: [],
+      programs: [],
+      domains: [],
+      only_apps: false,
+      only_sites: false,
+    },
+  );
+}
+function linkHost(raw) {
+  const value = raw.trim();
+  const u = new URL(value.includes("://") ? value : "https://" + value);
+  if (!["https:", "http:"].includes(u.protocol) || u.username || u.password) throw Error();
+  const h = u.hostname.replace(/^www\./, "").replace(/\.$/, "");
+  if (!h.includes(".") || /^[\d.]+$/.test(h)) throw Error();
+  return ["games.yandex.ru", "games.yandex.com", "yandexgames.com"].includes(h) ||
+    (["yandex.ru", "ya.ru", "yandex.com", "yandex.kz", "yandex.by"].includes(h) &&
+      /^\/games(\/|$)/.test(u.pathname))
+    ? "yandex.ru/games"
+    : h;
+}
+function exceptions(policy, apps, sites) {
+  return [
+    ["programs", "only_apps", "Приложения", apps],
+    ["domains", "only_sites", "Сайты", sites],
+  ]
+    .map(([key, mode, label, items]) => {
+      const selected = policy[key];
+      return (
+        `<div class="taskline"><b>${label}</b><button data-mode="${mode}" class="${policy[mode] ? "marked" : ""}" ${!selected.length ? "disabled" : ""}>${policy[mode] ? "Отключить" : "Только выбранные"}</button></div>` +
+        ([...new Set([...selected, ...items])]
+          .map(
+            (x) =>
+              `<div class="taskline"><span>${esc(siteTitle(x))}</span><button data-field="${key}" data-item="${esc(x)}" aria-pressed="${selected.includes(x)}">${selected.includes(x) ? "✓ Выбрано" : "Выбрать"}</button></div>`,
+          )
+          .join("") || "<p>Список пуст</p>")
+      );
+    })
+    .join("");
 }
 function seats(layout, items, edit = false) {
   const visible = new Map(items.map((p) => [p.id, p]));
   return `<div class="seats" style="--cols:${layout.cols};--rows:${layout.rows}">${layout.slots
     .map((id, i) => {
       const p = visible.get(id);
+      if (p && !edit)
+        return `<article class="seat occupied"><button data-desk="${id}"><b>${esc(p.name)}</b>${status(p.online)}</button><div class="quick">${p.online && p.capable ? `<button title="${p.focus ? "Снять заставку" : "Внимание на экран"}" class="${p.focus ? "dark" : ""}" data-peer="${id}" data-attention="${p.focus ? "off" : "on"}">${icon("pc", 17)}</button>` : ""}${quick(id)}</div></article>`;
       return `<button type="button" class="seat ${p ? "occupied" : ""}" ${edit ? `data-slot="${i}"` : p ? `data-desk="${id}"` : "disabled"}>${p ? `${icon("pc", 22)}<b>${esc(p.name)}</b>${edit ? "" : status(p.online)}` : edit ? i + 1 : ""}</button>`;
     })
     .join("")}</div>`;
@@ -299,7 +358,7 @@ function teacher(s) {
       ${s.seconds ? "<button data-help>Как подключиться</button>" : `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>`}</div>`;
   }
   return `<div class="top">${side}<section class="board"><div class="between"><h1 class="title"><b>Мой</b> класс</h1>
-    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div><div class="lessonBar"><button data-tasks="class">${icon("grid", 17)}Правила класса</button>${controls}<button data-tasks="class" data-view="saved">Приложения</button><button data-power="off">Выключить ПК</button><button data-power="restart">Перезагрузить</button><button data-arrange>${icon("grid", 16)} Сетка</button></div>${timer}${requests}${content}</section></div>`;
+    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div><div class="lessonBar">${controls || "<button disabled>Внимание на экран</button>"}${bulkButton("class", true)}${bulkButton("class", false)}<button data-tasks="class">Приложения</button><button data-arrange>${icon("grid", 16)} Сетка</button><div class="powerPair"><button data-power="off" title="Выключить ПК" aria-label="Выключить ПК">${icon("power", 18)}</button><button data-power="restart" title="Перезагрузить ПК" aria-label="Перезагрузить ПК">${icon("restart", 18)}</button></div></div>${timer}${requests}${content}</section></div>`;
 }
 function student(s) {
   const id = s.selected;
@@ -505,6 +564,11 @@ function listTasks() {
   const saved = state.restrictions[id] || [],
     enabled = state.enforced[id] || [],
     bookmarks = state.sites[id] || [];
+  const policy = policyFor(id),
+    ex = tab === "exceptions";
+  byId("linkRow").hidden = !(web || ex);
+  byId("linkRow").querySelector("button").textContent = ex ? "В исключения" : "Заблокировать";
+  byId("taskSearch").hidden = ex;
   byId("bulk").hidden = !blocked;
   byId("bulkOn").disabled = !saved.length || enabled.length === saved.length;
   byId("bulkOff").disabled = !enabled.length;
@@ -517,17 +581,18 @@ function listTasks() {
   const fresh = (x) => peers.some((p) => recent.get(p.id + x) > Date.now());
   if (!blocked && !web) entries.sort((a, b) => Number(fresh(b)) - Number(fresh(a)));
   for (const [key, title, n] of [
-    ["running", "Задачи", active.length],
-    ["saved", "Запреты", saved.length],
-    ["sites", "Сайты", sites.length],
+    ["exceptions", "Исключения", null],
+    ["running", "Процессы", active.length],
+    ["saved", "Приложения", saved.length],
+    ["sites", "Сайты", bookmarks.length],
   ]) {
-    byId(key).textContent = title + " · " + n;
+    byId(key).textContent = n === null ? title : title + " · " + n;
     byId(key).classList.toggle("dark", tab === key);
   }
   byId("taskNote").textContent =
     state.notice ||
     (web
-      ? "Активная вкладка и сохранённые сайты. Без блокировки."
+      ? "Заглушка на активной вкладке · Домен и поддомены · С версии 0.8.0"
       : peers6.length < peers.length
         ? "Для применения обнови учеников до 0.6.0"
         : group
@@ -541,39 +606,47 @@ function listTasks() {
         " из " +
         saved.length +
         (group ? " · Для всех подключённых ПК" : " · Общие запреты остаются");
-  const markup =
-    entries
-      .map((x) => {
-        if (web)
-          return `<div class="taskline"><span>${esc(siteTitle(x))} ${sites.includes(x) ? "<em>Открыт</em>" : ""}</span><button data-site="${esc(x)}" class="${bookmarks.includes(x) ? "marked" : ""}">${bookmarks.includes(x) ? "Убрать" : "Сохранить"}</button></div>`;
-        const listed = saved.includes(x),
-          inClass = !group && state.enforced.class?.includes(x);
-        const pending = peers.some((p) => p.remaining?.includes(x));
-        const badge = pending
-          ? "Окно открыто"
-          : inClass
-            ? "Для класса"
-            : listed && !enabled.includes(x)
-              ? "Сохранено"
-              : !blocked && fresh(x)
-                ? "Новая"
-                : "";
-        const on = enabled.includes(x);
-        const toggle = listed
-          ? `<button data-toggle="${esc(x)}" class="${on ? "marked" : ""}">${on ? "Разблокировать" : "Заблокировать"}</button>`
-          : `<button data-remember="${esc(x)}">В список</button><button data-exe="${esc(x)}">Запретить</button>`;
-        return `<div class="taskline"><span>${esc(x)} ${badge ? `<em>${badge}</em>` : ""}</span><div class="taskActions">${toggle}${blocked ? `<button data-exe="${esc(x)}" title="Удалить из списка" aria-label="Удалить из списка">×</button>` : ""}</div></div>`;
-      })
-      .join("") ||
-    `<p>${web ? "Нет распознанных сайтов" : blocked ? "Список пуст" : peers.length ? "Нет подходящих задач" : "Нет связи"}</p>`;
+  if (ex)
+    byId("taskNote").textContent =
+      state.notice ||
+      "Другие окна свернутся, сайты закроет заглушка. Запреты имеют приоритет. Нужна версия 0.8.0.";
+  const markup = ex
+    ? exceptions(policy, [...saved, ...active], [...bookmarks, ...sites])
+    : entries
+        .map((x) => {
+          if (web)
+            return `<div class="taskline"><span>${esc(siteTitle(x))} ${sites.includes(x) ? "<em>Открыт</em>" : ""}</span><button data-field="denied" data-item="${esc(x)}" class="${policy.denied.includes(x) ? "marked" : ""}">${policy.denied.includes(x) ? "Разрешить" : "Заблокировать"}</button>${bookmarks.includes(x) ? `<button title="Удалить" data-site="${esc(x)}">×</button>` : ""}</div>`;
+          if (/^(chrome|msedge|browser|firefox|opera|brave|vivaldi)\.exe$/.test(x))
+            return `<div class="taskline"><span>${esc(x)}</span><button data-tab="sites">Сайты</button></div>`;
+          const listed = saved.includes(x),
+            inClass = !group && state.enforced.class?.includes(x);
+          const pending = peers.some((p) => p.remaining?.includes(x));
+          const badge = pending
+            ? "Окно открыто"
+            : inClass
+              ? "Для класса"
+              : listed && !enabled.includes(x)
+                ? "Сохранено"
+                : !blocked && fresh(x)
+                  ? "Новая"
+                  : "";
+          const on = enabled.includes(x);
+          const toggle = listed
+            ? `<button data-toggle="${esc(x)}" class="${on ? "marked" : ""}">${on ? "Разблокировать" : "Заблокировать"}</button>`
+            : `<button data-remember="${esc(x)}">В список</button><button data-exe="${esc(x)}">Запретить</button>`;
+          return `<div class="taskline"><span>${esc(x)} ${badge ? `<em>${badge}</em>` : ""}</span><div class="taskActions">${toggle}${blocked ? `<button data-exe="${esc(x)}" title="Удалить из списка" aria-label="Удалить из списка">×</button>` : ""}</div></div>`;
+        })
+        .join("") ||
+      `<p>${web ? "Нет распознанных сайтов" : blocked ? "Список пуст" : peers.length ? "Нет подходящих задач" : "Нет связи"}</p>`;
   if (byId("taskList").innerHTML !== markup) byId("taskList").innerHTML = markup;
 }
-function showTasks(id, tab = "running") {
+function showTasks(id, tab = "saved") {
   dialog.className = "tasks";
   dialog.dataset.pc = id;
   dialog.dataset.tab = tab;
   dialog.innerHTML = `<div class="between"><h2>${id === "class" ? "Весь класс" : esc(state.trusted[id])}</h2><button class="round" data-dismiss>${icon("close")}</button></div>
- <div class="row"><button id="running" data-tab="running"></button><button id="saved" data-tab="saved"></button><button id="sites" data-tab="sites"></button></div>
+ <div class="row tabs"><button id="saved" data-tab="saved"></button><button id="sites" data-tab="sites"></button><button id="running" data-tab="running"></button><button id="exceptions" data-tab="exceptions"></button></div>
+<div class="row" id="linkRow" hidden><input id="linkInput" placeholder="Ссылка или домен"><button data-link>Заблокировать</button></div>
  <input id="taskSearch" placeholder="Поиск по EXE" autocomplete="off">
  <div id="bulk" hidden><button id="bulkOn" data-bulk="on">Заблокировать всё</button><button id="bulkOff" data-bulk="off">Разблокировать всё</button></div>
  <small id="taskNote"></small><section id="taskList"></section>`;
@@ -716,6 +789,33 @@ document.addEventListener("click", (event) => {
   if (d.role) return pick(b);
   if (d.attention) send("attention", { on: d.attention === "on", id: d.peer || null });
   if (d.tasks) showTasks(d.tasks, d.view);
+  if ("link" in d || d.mode || d.field) {
+    const id = dialog.dataset.pc,
+      policy = policyFor(id);
+    if (d.mode) policy[d.mode] = !policy[d.mode];
+    else {
+      const key = d.field || (dialog.dataset.tab === "sites" ? "denied" : "domains");
+      let x = d.item;
+      if (!x) {
+        const input = byId("linkInput");
+        try {
+          x = linkHost(input.value);
+        } catch {
+          input.setCustomValidity("Проверь ссылку");
+          input.reportValidity();
+          input.oninput = () => input.setCustomValidity("");
+          return;
+        }
+        input.value = "";
+      }
+      if (policy[key].includes(x)) {
+        if (d.item) policy[key] = policy[key].filter((y) => y !== x);
+      } else policy[key].push(x);
+      if (!policy.programs.length) policy.only_apps = false;
+      if (!policy.domains.length) policy.only_sites = false;
+    }
+    return send("policy", { id, policy });
+  }
   if (d.site) {
     const id = dialog.dataset.pc;
     send("site", { id, host: d.site, add: !state.sites[id]?.includes(d.site) });
@@ -728,7 +828,7 @@ document.addEventListener("click", (event) => {
   }
   if (d.remember) send("remember", { id: dialog.dataset.pc, exe: d.remember });
   if (d.toggle || d.bulk) {
-    const id = dialog.dataset.pc;
+    const id = d.scope || dialog.dataset.pc;
     send("toggle", {
       id,
       exe: d.toggle || null,

@@ -187,8 +187,8 @@ async function shot(page, name) {
       await t.locator(".siteChip", { hasText: "Яндекс Игры" }).waitFor({ timeout: 15000 });
       if ((await t.innerText(".siteChip")) !== "Яндекс Игры") throw Error("Expected Yandex Games");
       await t.click(".siteChip");
-      await t.click("[data-site]");
-      await t.waitForSelector("[data-site].marked");
+      await t.click("[data-field=denied]");
+      await t.waitForSelector("[data-field=denied].marked");
       await t.click("dialog [data-dismiss]");
       console.log("Site PASS");
     } finally {
@@ -200,6 +200,7 @@ async function shot(page, name) {
   await t.click("button[data-alias]");
   await t.getByText("Парта 12", { exact: false }).first().waitFor();
   await t.click(".task-open");
+  await t.click("#running");
   const testApp = process.env.DIRIZHER_FIXTURE;
   if (!testApp || !/^dirizher-fixture-[a-f0-9]+\.exe$/.test(path.basename(testApp)))
     throw Error("Expected an isolated fixture");
@@ -226,7 +227,18 @@ async function shot(page, name) {
   await t.waitForSelector(".marked");
   await t.click("dialog [data-dismiss]");
   await t.click('[data-tasks="class"]');
-  await t.waitForSelector("#running");
+  await t.click("#sites");
+  await t.fill("#linkInput", "https://www.yandex.ru/games/app/123?test=123");
+  await t.click("[data-link]");
+  await t.waitForSelector('[data-item="yandex.ru/games"].marked');
+  await t.click("[data-site]");
+  await t.click("#exceptions");
+  await t.fill("#linkInput", "https://school.example/lesson");
+  await t.click("[data-link]");
+  await t.waitForSelector('[data-item="school.example"][aria-pressed=true]');
+  await t.click('[data-item="school.example"]');
+  await t.waitForSelector("[data-mode=only_sites]:disabled");
+  console.log("Site rules PASS");
   await t.click("dialog [data-dismiss]");
   await s.click("[data-win=close]");
   await wait(350);

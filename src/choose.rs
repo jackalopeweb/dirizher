@@ -92,7 +92,19 @@ impl Session {
         {
             let mut m = result.shared.lock().unwrap();
             if m.profile.startup.is_some() {
-                m.profile.startup = Some(preferences::enabled(role));
+                let enabled = preferences::enabled(role);
+                if enabled
+                    && m.profile.startup == Some(true)
+                    && !std::env::args_os().any(|a| a == "--startup")
+                {
+                    let path = preferences::link_path(role)?;
+                    if let Err(err) =
+                        preferences::change_shortcut(&path, &std::env::current_exe()?, true)
+                    {
+                        eprintln!("Автозагрузка: {err}");
+                    }
+                }
+                m.profile.startup = Some(enabled);
             }
         }
         net::start(result.shared.clone(), net::Network::default())?;
@@ -185,7 +197,7 @@ pub fn corners(window: &Window) {
     if size.width == 0 || size.height == 0 {
         return;
     }
-    let diameter = (76. * window.scale_factor()).round() as i32;
+    let diameter = (46. * window.scale_factor()).round() as i32;
     unsafe {
         let region = if window.is_maximized() {
             std::ptr::null_mut()

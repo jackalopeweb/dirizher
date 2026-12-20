@@ -1,11 +1,3 @@
-use windows_sys::Win32::{
-    Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
-    System::{
-        Diagnostics::ToolHelp::*,
-        RemoteDesktop::ProcessIdToSessionId,
-        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
-    },
-};
 pub fn valid(name: &str) -> bool {
     name.len() <= 255
         && name.ends_with(".exe")
@@ -52,47 +44,13 @@ pub fn list() -> Vec<String> {
         .unwrap_or_else(|_| r"C:\Windows".into())
         .to_lowercase()
         + "\\";
-    unsafe {
-        let mut own = 0;
-        if ProcessIdToSessionId(std::process::id(), &mut own) == 0 || own == 0 {
-            return vec![];
+    for (_, _, path) in crate::lesson::visible() {
+        if let Some(name) = include(&path, &windows)
+            && (crate::rules::app(&name) || crate::rules::browser(&name))
+            && !path.starts_with(&windows)
+        {
+            names.insert(name);
         }
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot == INVALID_HANDLE_VALUE {
-            return vec![];
-        }
-        let mut item = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        let mut ok = Process32FirstW(snapshot, &mut item);
-        while ok != 0 {
-            let pid = item.th32ProcessID;
-            let mut session = 0;
-            if pid != std::process::id()
-                && ProcessIdToSessionId(pid, &mut session) != 0
-                && session == own
-            {
-                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-                if !process.is_null() {
-                    let mut path = [0u16; 2048];
-                    let mut length = path.len() as u32;
-                    let read =
-                        QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length);
-                    CloseHandle(process);
-                    if read != 0
-                        && let Some(name) = include(
-                            &String::from_utf16_lossy(&path[..length as usize]),
-                            &windows,
-                        )
-                    {
-                        names.insert(name);
-                    }
-                }
-            }
-            ok = Process32NextW(snapshot, &mut item);
-        }
-        CloseHandle(snapshot);
     }
     let mut budget = 31000usize;
     names

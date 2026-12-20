@@ -260,8 +260,16 @@ fn teacher_session(
                     {
                         Message::Attention {
                             power,
-                            lesson: supports_rules
-                                .then(|| crate::rules::Rules::collect(&s.profile, id)),
+                            lesson: supports_rules.then(|| {
+                                let mut r = crate::rules::Rules::collect(&s.profile, id);
+                                if !p.version.as_ref().is_some_and(|v| {
+                                    semver::Version::parse(v)
+                                        .is_ok_and(|v| v >= semver::Version::new(0, 8, 0))
+                                }) {
+                                    r.policies.clear()
+                                }
+                                r
+                            }),
                             on: p.focus,
                             revision: p.revision,
                         }

@@ -60,6 +60,10 @@ pub enum Action {
         id: Option<String>,
         on: bool,
     },
+    Policy {
+        id: String,
+        policy: crate::rules::Policy,
+    },
     Site {
         id: String,
         host: String,
@@ -193,6 +197,7 @@ impl Model {
         data["layout"] = serde_json::json!(self.profile.layout);
         data["trusted"] = serde_json::json!(self.profile.trusted);
         data["enforced"] = serde_json::json!(self.profile.enforced);
+        data["policies"] = serde_json::json!(self.profile.policies);
         data["sites"] = serde_json::json!(self.profile.sites);
         data["restrictions"] = serde_json::json!(self.profile.restrictions);
         data["startup"] = serde_json::json!(self.profile.startup);
@@ -362,6 +367,7 @@ impl Model {
                     }
                 }
                 next.restrictions.remove(&id);
+                next.policies.remove(&id);
                 next.sites.remove(&id);
                 next.enforced.remove(&id);
                 next.save(&self.dir)?;
@@ -371,6 +377,23 @@ impl Model {
                     self.selected = None;
                 }
             }
+            (Role::Teacher, Policy { id, policy }) => {
+                ensure!(
+                    id == "class" || self.profile.trusted.contains_key(&id),
+                    "Нет привязки"
+                );
+                ensure!(
+                    policy.valid(),
+                    "Проверь список. До 12 исключений каждого типа и 48 сайтов."
+                );
+                let mut next = self.profile.clone();
+                let sites = next.sites.entry(id.clone()).or_default();
+                sites.extend(policy.denied.iter().cloned());
+                ensure!(sites.len() <= 48, "До 48 сайтов");
+                next.policies.insert(id, policy);
+                next.save(&self.dir)?;
+                self.profile = next;
+            }
             (Role::Teacher, Site { id, host, add }) => {
                 ensure!(
                     id == "class" || self.profile.trusted.contains_key(&id),
@@ -379,11 +402,17 @@ impl Model {
                 let host = host.trim().to_ascii_lowercase();
                 ensure!(crate::rules::domain(&host), "Нужен домен сайта");
                 let mut next = self.profile.clone();
-                let list = next.sites.entry(id).or_default();
+                let list = next.sites.entry(id.clone()).or_default();
                 if add {
                     ensure!(list.len() < 48, "До 48 сайтов в списке");
+                    next.policies
+                        .entry(id)
+                        .or_default()
+                        .denied
+                        .insert(host.clone());
                     list.insert(host);
                 } else {
+                    next.policies.entry(id).or_default().denied.remove(&host);
                     list.remove(&host);
                 }
                 next.save(&self.dir)?;
