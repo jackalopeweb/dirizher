@@ -187,7 +187,9 @@ impl Model {
     }
     pub fn pin(&self) -> Option<&str> {
         if self.role == Role::Student && self.profile.trusted.is_empty() {
-            self.local_pin.as_deref()
+            self.local_pin
+                .as_deref()
+                .or(self.profile.pin_verifier.as_deref())
         } else {
             self.profile.pin_verifier.as_deref()
         }
@@ -218,6 +220,10 @@ impl Model {
                 next.trusted.is_empty() || next.trusted.contains_key(id),
                 "Сначала отключи текущего педагога"
             );
+            if next.trusted.is_empty() {
+                next.pin_verifier = None;
+                next.last_teacher = None;
+            }
             crate::preferences::lock(self);
         }
         if self.role == Role::Teacher
@@ -322,7 +328,11 @@ impl Model {
                 self.selected = None;
                 self.peers.clear();
             }
-            (Role::Student, Address { ip }) if self.profile.trusted.is_empty() => {
+            (Role::Student, Address { ip }) => {
+                ensure!(
+                    !self.peers.values().any(|p| p.online),
+                    "Связь уже установлена"
+                );
                 self.manual = if ip.trim().is_empty() {
                     None
                 } else {
@@ -333,6 +343,15 @@ impl Model {
                     ensure!(crate::net::local(addr), "Нужен адрес в локальной сети");
                     Some(addr)
                 };
+                self.error.clear();
+                self.peers.clear();
+                if self.profile.trusted.is_empty() {
+                    self.selected = None;
+                }
+                self.notice = self
+                    .manual
+                    .map(|ip| format!("Ищу педагога по адресу {ip}…"))
+                    .unwrap_or_default();
             }
             (
                 Role::Teacher,

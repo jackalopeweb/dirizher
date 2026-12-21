@@ -5,6 +5,7 @@ use crate::wire::{self, Channel, Message};
 use anyhow::{Context, Result, ensure};
 use if_addrs::{IfAddr, get_if_addrs};
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::{
     Arc,
@@ -144,7 +145,30 @@ fn listen(shared: Shared, tcp: TcpListener) {
         });
     }
 }
-fn serve(shared: &Shared, socket: TcpStream, ip: Ipv4Addr) -> Result<()> {
+// 0xff is outside the range of the two-byte frame length prefix.
+// Discovery is only a hint. The normal authenticated session still checks the key.
+const LOOKUP: &[u8] = b"\xffDIRIZHER/1?";
+fn serve(shared: &Shared, mut socket: TcpStream, ip: Ipv4Addr) -> Result<()> {
+    socket.set_read_timeout(Some(SECOND * 6))?;
+    let mut tag = [0u8; 1];
+    if socket.peek(&mut tag)? == 1 && tag[0] == 0xff {
+        let mut request = [0; LOOKUP.len() + 16];
+        socket.read_exact(&mut request)?;
+        ensure!(request.starts_with(LOOKUP), "Неверный запрос");
+        let offer = {
+            let s = shared.lock().unwrap();
+            Offer {
+                upgrade: Some(2),
+                echo: hex::encode(&request[LOOKUP.len()..]),
+                id: s.id.clone(),
+                name: s.name.clone(),
+                open: s.open(),
+            }
+        };
+        socket.set_write_timeout(Some(SECOND))?;
+        socket.write_all(&serde_json::to_vec(&offer)?)?;
+        return Ok(());
+    }
     let profile = shared.lock().unwrap().profile.clone();
     let mut ch = Channel::connect(socket, &profile, None)?;
     let (name, enrolled, version) = match ch.recv()? {
@@ -401,6 +425,43 @@ fn teacher_session(
     }
 }
 
+fn lookup(ip: Ipv4Addr, port: u16, nonce: &[u8]) -> Result<Offer> {
+    let mut tcp = TcpStream::connect_timeout(&(ip, port).into(), Duration::from_millis(1300))
+        .with_context(|| {
+            format!("Нет ответа от {ip}. Проверь адрес, запуск педагога и доступ к TCP {port}.")
+        })?;
+    tcp.set_read_timeout(Some(SECOND * 2))?;
+    tcp.set_write_timeout(Some(SECOND))?;
+    tcp.write_all(LOOKUP)?;
+    tcp.write_all(nonce)?;
+    let offer: Offer = serde_json::from_reader(tcp.take(513))
+        .context("Педагог не ответил на прямой поиск. Обнови обе программы до 0.8.2.")?;
+    ensure!(offer.echo == hex::encode(nonce), "Неверный ответ на поиск");
+    wire::key(&offer.id)?;
+    Ok(offer)
+}
+fn candidate(offer: Offer, ip: Ipv4Addr) -> Result<Peer> {
+    Ok(Peer {
+        power: None,
+        site: None,
+        remaining: vec![],
+        tasks: None,
+        version: None,
+        transfer: String::new(),
+        capable: false,
+        focus: false,
+        showing: false,
+        revision: 0,
+        v2: offer.upgrade == Some(2),
+        id: offer.id,
+        name: wire::name(&offer.name)?,
+        ip,
+        code: None,
+        session: 0,
+        online: false,
+        seen: Instant::now(),
+    })
+}
 fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
     let socket = UdpSocket::bind((net.bind, 0))?;
     socket.set_broadcast(true)?;
@@ -410,13 +471,22 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
     if !net.probes.is_empty() {
         destinations.clone_from(&net.probes);
     }
-    let (selected, manual) = {
+    let (selected, manual, cached) = {
         let mut s = shared.lock().unwrap();
         s.addresses = addresses;
-        (s.selected.clone(), s.manual)
+        (
+            s.selected.clone(),
+            s.manual,
+            s.profile.last_teacher.filter(|ip| local(*ip)),
+        )
     };
-    if let Some(addr) = manual {
+    if let Some(addr) = manual.or(cached) {
         destinations.insert(0, addr);
+    }
+    #[cfg(test)]
+    if net.probes == [Ipv4Addr::new(127, 0, 0, 9)] {
+        // Simulate a network with no usable discovery responses.
+        destinations.clone_from(&net.probes);
     }
     if destinations.is_empty() {
         return Ok(vec![]);
@@ -433,6 +503,8 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
     ensure!(sent, "Не удалось начать поиск. Проверь локальную сеть.");
     let mut buf = [0; 512];
     let mut seen = vec![];
+    let mut closed = false;
+    let mut wrong = false;
     let deadline = Instant::now() + Duration::from_millis(470);
     while Instant::now() < deadline && seen.len() < 32 {
         match socket.recv_from(&mut buf) {
@@ -443,34 +515,18 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
                 if offer.echo != hex::encode(nonce) || wire::key(&offer.id).is_err() {
                     continue;
                 }
-                let Ok(name) = wire::name(&offer.name) else {
-                    continue;
-                };
+                let ip = *addr.ip();
+                if manual == Some(ip) {
+                    wrong = selected.as_ref().is_some_and(|id| *id != offer.id);
+                    closed = selected.is_none() && !offer.open;
+                }
                 if selected.as_ref().map_or(!offer.open, |id| *id != offer.id) {
                     continue;
                 }
-                let ip = *addr.ip();
-                if !seen.iter().any(|p: &Peer| p.ip == ip && p.id == offer.id) {
-                    seen.push(Peer {
-                        power: None,
-                        site: None,
-                        remaining: vec![],
-                        tasks: None,
-                        version: None,
-                        transfer: String::new(),
-                        capable: false,
-                        focus: false,
-                        showing: false,
-                        revision: 0,
-                        v2: offer.upgrade == Some(2),
-                        id: offer.id,
-                        name,
-                        ip,
-                        code: None,
-                        session: 0,
-                        online: false,
-                        seen: Instant::now(),
-                    });
+                if !seen.iter().any(|p: &Peer| p.ip == ip && p.id == offer.id)
+                    && let Ok(p) = candidate(offer, ip)
+                {
+                    seen.push(p);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
@@ -485,17 +541,80 @@ fn discover(shared: &Shared, net: &Network) -> Result<Vec<Peer>> {
             _ => break,
         }
     }
+    if let Some(ip) = manual {
+        if wrong && seen.is_empty() {
+            anyhow::bail!("По адресу {ip} другой ID педагога. Привязка сохранена.")
+        }
+        if closed {
+            anyhow::bail!("Педагог {ip} найден. Нажми «Добавить ПК» на его компьютере.")
+        }
+        if !seen.iter().any(|p| p.ip == ip) && (selected.is_none() || seen.is_empty()) {
+            let offer = if let Some(id) = selected.as_ref()
+                && let Some(name) = shared.lock().unwrap().profile.trusted.get(id).cloned()
+            {
+                Offer {
+                    upgrade: Some(2),
+                    echo: String::new(),
+                    id: id.clone(),
+                    name,
+                    open: false,
+                }
+            } else {
+                lookup(ip, net.port, &nonce)?
+            };
+            if let Some(id) = &selected {
+                ensure!(
+                    offer.id == *id,
+                    "По этому адресу другой педагог. Привязка сохранена."
+                );
+            } else {
+                ensure!(
+                    offer.open,
+                    "Педагог найден. Нажми «Добавить ПК» у педагога."
+                );
+            }
+            seen.push(candidate(offer, ip)?);
+        }
+        seen.sort_by_key(|p| p.ip != ip);
+    }
+    if seen.is_empty()
+        && let (Some(ip), Some(id)) = (cached, selected)
+    {
+        let name = shared.lock().unwrap().profile.trusted.get(&id).cloned();
+        if let Some(name) = name {
+            seen.push(candidate(
+                Offer {
+                    upgrade: Some(2),
+                    echo: String::new(),
+                    id,
+                    name,
+                    open: false,
+                },
+                ip,
+            )?);
+        }
+    }
     Ok(seen)
 }
 
 fn student_loop(shared: Shared, net: Network) {
     while !shared.lock().unwrap().retired {
         match discover(&shared, &net) {
-            Err(e) => shared.lock().unwrap().error = e.to_string(),
+            Err(e) => {
+                let mut s = shared.lock().unwrap();
+                s.error = e.to_string();
+                s.peers.retain(|_, p| p.seen.elapsed() < SECOND * 4);
+                if s.notice.starts_with("Ищу педагога") {
+                    s.notice.clear();
+                }
+            }
             Ok(candidates) => {
                 let target = {
                     let mut s = shared.lock().unwrap();
-                    if candidates.is_empty() || s.selected.is_none() {
+                    if !candidates.is_empty() && s.notice.starts_with("Ищу педагога") {
+                        s.notice.clear();
+                    }
+                    if s.selected.is_none() {
                         s.error.clear();
                     }
                     s.peers.retain(|_, p| p.seen.elapsed() < SECOND * 4);
@@ -509,6 +628,7 @@ fn student_loop(shared: Shared, net: Network) {
                         if shared.lock().unwrap().selected.as_ref() != Some(&id) {
                             break;
                         }
+                        let attempt_ip = peer.ip;
                         let result = student_session(&shared, peer, &net);
                         let mut s = shared.lock().unwrap();
                         s.updates.info.clear();
@@ -520,7 +640,10 @@ fn student_loop(shared: Shared, net: Network) {
                         s.lesson = Default::default();
                         if let Err(e) = &result {
                             s.error = if e.is::<std::io::Error>() {
-                                "Соединение прервалось. Повторяю поиск.".into()
+                                format!(
+                                    "Нет связи с {attempt_ip} по TCP {}. Повторяю поиск.",
+                                    net.port
+                                )
                             } else {
                                 e.to_string()
                             };
@@ -633,6 +756,14 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                     if let Some(value) = verifier {
                         crate::preferences::sync_pin(&mut s, &value)?;
                     }
+                    if s.profile.last_teacher != Some(peer.ip) {
+                        let mut next = s.profile.clone();
+                        next.last_teacher = Some(peer.ip);
+                        next.save(&s.dir)?;
+                        s.profile = next;
+                    }
+                    s.manual = None;
+                    s.error.clear();
                     peer.name = name;
                     peer.online = true;
                     peer.code = None;
@@ -683,7 +814,8 @@ fn student_session(shared: &Shared, mut peer: Peer, net: &Network) -> Result<()>
                 }
                 Message::Refused => {
                     if enrolled {
-                        s.notice = "Педагог удалил привязку. Отключись и подключись заново.".into();
+                        crate::preferences::unlink_student(&mut s)?;
+                        s.notice = "Педагог удалил привязку. Можно подключиться заново.".into();
                     } else {
                         s.selected = None;
                         s.notice = "Заявка отклонена или время подключения истекло.".into();

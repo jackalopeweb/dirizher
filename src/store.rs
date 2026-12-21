@@ -20,6 +20,8 @@ pub struct Layout {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Profile {
     #[serde(default)]
+    pub last_teacher: Option<std::net::Ipv4Addr>,
+    #[serde(default)]
     pub layout: Option<Layout>,
     #[serde(default)]
     pub policies: BTreeMap<String, crate::rules::Policy>,
@@ -61,6 +63,7 @@ impl Profile {
         }
         let pair = wire::builder()?.generate_keypair()?;
         let profile = Self {
+            last_teacher: None,
             layout: None,
             policies: Default::default(),
             sites: Default::default(),

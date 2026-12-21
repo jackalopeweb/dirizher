@@ -26,7 +26,11 @@ fn endpoint() {
         net::Network {
             bind,
             port,
-            probes: vec![addr(2), addr(3)],
+            probes: if bind == addr(5) || bind == addr(6) {
+                vec![addr(9)]
+            } else {
+                vec![addr(2), addr(3)]
+            },
         },
     )
     .unwrap();
@@ -151,6 +155,18 @@ fn reconnect_and_pin() {
     teacher.send(json!({"action":"forget","id":sid}));
     pupil.wait(|v| v["notice"].as_str().unwrap().contains("удалил"));
     assert!(teacher.send(Value::Null)["peers"][&sid].is_null());
+    assert!(pupil.send(Value::Null)["selected"].is_null());
+    drop(pupil);
+    let mut pupil = Endpoint::new(c.path(), "student", 6, port);
+    pupil.send(json!({"action":"address","ip":"127.0.0.3"}));
+    pupil.wait(|v| v["error"].as_str().unwrap().contains("Добавить ПК"));
+    teacher.send(json!({"action":"open"}));
+    pupil.wait(|v| v["peers"][&tid].is_object());
+    pupil.send(json!({"action":"select","id":tid}));
+    let pending = teacher.wait(|v| v["peers"][&sid]["code"].is_string());
+    teacher.send(json!({"action":"decide","id":sid,"session":pending["peers"][&sid]["session"],"accept":true}));
+    pupil.wait(|v| v["peers"][&tid]["online"] == true);
+    println!("Re-enrolled using manual TCP without UDP");
 }
 
 #[test]

@@ -1,8 +1,7 @@
 use super::*;
 use anyhow::ensure;
 use std::{fs, path::Path};
-use tao::{event_loop::EventLoopProxy, platform::windows::WindowExtWindows, window::Window};
-use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+use tao::{event_loop::EventLoopProxy, window::Window};
 
 impl Role {
     pub fn key(self) -> &'static str {
@@ -190,32 +189,6 @@ pub fn activate(
     Ok(role)
 }
 
-// The OS clips the native WebView and caption together. On maximized
-// windows the system owns the entire work area, so leave all corners square.
-pub fn corners(window: &Window) {
-    let size = window.outer_size();
-    if size.width == 0 || size.height == 0 {
-        return;
-    }
-    let diameter = (46. * window.scale_factor()).round() as i32;
-    unsafe {
-        let region = if window.is_maximized() {
-            std::ptr::null_mut()
-        } else {
-            CreateRoundRectRgn(
-                0,
-                0,
-                size.width as i32 + 1,
-                size.height as i32 + 1,
-                diameter,
-                diameter,
-            )
-        };
-        if SetWindowRgn(window.hwnd() as _, region, 1) == 0 && !region.is_null() {
-            DeleteObject(region);
-        }
-    }
-}
 pub fn fit(window: &Window, role: Role) {
     window.set_title(role.title());
 }

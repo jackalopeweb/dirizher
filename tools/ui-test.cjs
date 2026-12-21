@@ -59,7 +59,7 @@ async function start(role, port) {
   return { page, proc };
 }
 async function shot(page, name) {
-  await page.screenshot({ path: path.join(profile, name + ".png") });
+  await page.screenshot({ omitBackground: true, path: path.join(profile, name + ".png") });
 }
 (async () => {
   console.log("Test output:", profile);
@@ -142,6 +142,10 @@ async function shot(page, name) {
   await t.waitForSelector('[data-action="open"]');
   console.log("both applications connected");
   await shot(t, "teacher-online");
+  await t.click("[data-settings]");
+  await t.click("dialog [data-updates]");
+  await t.waitForSelector("[data-job=check]");
+  await t.click("dialog [data-dismiss]");
   await shot(s, "student-online");
   if (process.env.TEST_ATTENTION) {
     const startScreens = async (selector) => {
@@ -231,6 +235,14 @@ async function shot(page, name) {
   await t.fill("#linkInput", "https://www.yandex.ru/games/app/123?test=123");
   await t.click("[data-link]");
   await t.waitForSelector('[data-item="yandex.ru/games"].marked');
+  await t.click("dialog [data-dismiss]");
+  const sitesSwitch = ".lessonBar [data-list=sites]";
+  await t.click(sitesSwitch);
+  await t.waitForSelector(sitesSwitch + "[aria-pressed=false]");
+  await t.click(sitesSwitch);
+  await t.waitForSelector(sitesSwitch + "[aria-pressed=true]");
+  await t.click('[data-tasks="class"]');
+  await t.click("#sites");
   await t.click("[data-site]");
   await t.click("#exceptions");
   await t.fill("#linkInput", "https://school.example/lesson");

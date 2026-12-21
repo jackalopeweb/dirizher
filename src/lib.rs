@@ -111,7 +111,6 @@ fn run() -> Result<()> {
             ),
         );
     let proxy = events.create_proxy();
-    choose::corners(&window);
     let mut bounds = (
         window.outer_size(),
         window.is_maximized(),
@@ -170,7 +169,6 @@ fn run() -> Result<()> {
                         ));
                     }
                     bounds = now;
-                    choose::corners(&window);
                 }
             }
             Event::WindowEvent {

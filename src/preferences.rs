@@ -176,7 +176,26 @@ pub enum Outcome {
 pub fn lock(model: &mut Model) {
     model.attempts.unlocked_until = None;
 }
+pub fn unlink_student(model: &mut Model) -> Result<()> {
+    ensure!(model.role == Role::Student, "Только для ученика");
+    let mut next = model.profile.clone();
+    next.trusted.clear();
+    next.last_teacher = None;
+    // Keep the last verifier for offline settings until the next enrollment.
+    next.save(&model.dir)?;
+    model.profile = next;
+    lock(model);
+    model.selected = None;
+    model.manual = None;
+    model.peers.clear();
+    model.error.clear();
+    model.notice.clear();
+    Ok(())
+}
 pub fn authorized(model: &Model) -> Result<()> {
+    if model.role == Role::Student && model.profile.trusted.is_empty() && model.pin().is_none() {
+        return Ok(());
+    }
     ensure!(
         model.pin().is_some()
             && model
@@ -239,15 +258,7 @@ pub fn apply(model: &mut Model, request: Request) -> Result<Outcome> {
                 "Нет привязки"
             );
             authorized(model)?;
-            let mut next = model.profile.clone();
-            next.trusted.clear();
-            next.pin_verifier = None;
-            next.save(&model.dir)?;
-            model.profile = next;
-            lock(model);
-            model.selected = None;
-            model.peers.clear();
-            model.notice.clear();
+            unlink_student(model)?;
             Ok(Outcome::Disconnected)
         }
     }
@@ -328,6 +339,28 @@ mod tests {
         .unwrap();
         apply(&mut m, Request::Disconnect { id }).unwrap();
         check(&mut m, "321912").unwrap();
+    }
+    #[test]
+    fn unpaired_settings_after_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let restart =
+            || Model::new(temp.path().join("student"), Role::Student, "PC".into()).unwrap();
+        let student = restart();
+        let mut m = student.lock().unwrap();
+        m.profile.startup = Some(true);
+        m.profile.save(&m.dir).unwrap();
+        authorized(&m).unwrap();
+        let id = hex::encode([3; 32]);
+        m.trust(&id, "Teacher").unwrap();
+        assert!(authorized(&m).is_err());
+        sync_pin(&mut m, &verifier("654321").unwrap()).unwrap();
+        unlink_student(&mut m).unwrap();
+        drop(m);
+        let student = restart();
+        let mut m = student.lock().unwrap();
+        assert!(m.selected.is_none());
+        assert!(authorized(&m).is_err());
+        check(&mut m, "654321").unwrap();
     }
     #[test]
     fn shortcut_is_local_and_reversible() {

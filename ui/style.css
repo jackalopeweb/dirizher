@@ -132,7 +132,7 @@ p {
   margin: 0;
 }
 body {
-  background: #fff;
+  background: transparent;
   cursor: default;
 }
 button,
@@ -1120,19 +1120,27 @@ header .row {
   background: var(--violet);
 }
 html {
-  background: linear-gradient(transparent, transparent);
+  background: transparent;
+  --frame: 32px;
   overflow: hidden;
 }
+html.maximized {
+  --frame: 0px;
+}
+dialog::backdrop {
+  clip-path: inset(0 round var(--frame));
+}
+/* Keep html/body transparent so Chromium never paints a rectangular canvas. */
+main {
+  background: white;
+  border-radius: var(--frame);
+}
 body {
+  border-radius: var(--frame);
+  clip-path: inset(0 round var(--frame));
   position: fixed;
   inset: 0;
   overflow: auto;
-  border-radius: 42px;
-  clip-path: inset(0 round 42px);
-}
-html.maximized body {
-  clip-path: none;
-  border-radius: 0;
 }
 .maximized .grip {
   display: none;
@@ -1385,7 +1393,7 @@ main header {
   font-size: 13px;
   min-height: 36px;
   margin: 0;
-  padding: 0 12px;
+  padding: 0 18px;
 }
 .lessonBar .attentionControls {
   display: contents;
@@ -1505,8 +1513,8 @@ dialog.arrange {
   .lessonBar > button,
   .lessonBar .attentionControls button {
     font-size: 12px;
-    padding: 0 7px;
-    gap: 4px;
+    padding: 0 15px;
+    gap: 5px;
   }
   .lessonBar > button[data-tasks] svg {
     display: none;
@@ -1579,4 +1587,27 @@ article.seat {
 }
 [hidden] {
   display: none !important;
+}
+.lessonBar [data-list][aria-pressed="true"] {
+  background: var(--yellow);
+}
+.lessonBar [data-list][aria-pressed="mixed"] {
+  background: #fff5cb;
+}
+.lessonBar [data-list] .bow {
+  transform-origin: 7px 10px;
+}
+.lessonBar [aria-pressed="false"] .bow {
+  transform: rotate(-30deg);
+}
+.lessonBar button {
+  white-space: nowrap;
+}
+.settingsUpdates {
+  width: 100%;
+  margin-top: 12px;
+  background: #f4f4f6;
+}
+.settingsUpdates small {
+  margin-left: auto;
 }

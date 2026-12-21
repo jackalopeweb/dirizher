@@ -99,17 +99,24 @@ function cardMarkup(p, s) {
       ${p.site ? `<button class="siteChip" data-tasks="${p.id}" data-view="sites">${esc(siteTitle(p.site))}</button>` : ""}${p.remaining?.length ? `<p class="pendingClose">Окно открыто · ${esc(p.remaining.join(", "))}</p>` : ""}
       <button class="task-open" data-tasks="${p.id}">Приложения ${p.tasks ? "· " + p.tasks.length : ""} ${icon("arrow", 16)}</button>${p.online && p.capable ? `<button class="focusBtn ${p.focus ? "active" : ""}" data-attention="${p.focus ? "off" : "on"}" data-peer="${p.id}">${icon("pc", 17)}${p.focus ? (p.showing ? "Снять заставку" : "Снять · отправлено") : p.showing ? "Снимаю…" : "Внимание на экран"}</button>` : ""}</article>`;
 }
-function bulkButton(id, on, compact = false) {
-  const saved = state.restrictions[id] || [],
-    active = state.enforced[id] || [];
+function listSwitch(id, sites = false, compact = false) {
+  const saved = (sites ? state.sites : state.restrictions)[id] || [];
+  const active = sites ? policyFor(id).denied : state.enforced[id] || [];
+  const all = saved.length > 0 && saved.every((x) => active.includes(x));
+  const label = sites ? "Сайты" : "Приложения";
+  const pressed = all ? "true" : active.length ? "mixed" : "false";
   const title =
-    (on ? "Заблокировать" : "Разрешить") +
-    " приложения из списка" +
-    (id === "class" ? " класса" : " ПК");
-  return `<button title="${title}" aria-label="${title}" data-scope="${id}" data-bulk="${on ? "on" : "off"}" ${!saved.length || (on ? active.length === saved.length : !active.length) ? "disabled" : ""}>${icon(on ? "lock" : "unlock", 17)}${compact ? "" : "Приложения"}</button>`;
+    (all ? "Разрешить" : "Заблокировать") +
+    " всё из списка «" +
+    label +
+    "» · " +
+    active.length +
+    "/" +
+    saved.length;
+  return `<button data-list="${sites ? "sites" : "apps"}" data-scope="${id}" data-bulk="${all ? "off" : "on"}" aria-pressed="${pressed}" title="${title}" aria-label="${title}" ${saved.length ? "" : "disabled"}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="bow" d="M7 10V7a5 5 0 1 1 10 0v3"/><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M12 15v2"/></svg>${compact ? "" : label}</button>`;
 }
 function quick(id) {
-  return bulkButton(id, !state.enforced[id]?.length, true);
+  return listSwitch(id, false, true);
 }
 function policyFor(id) {
   return structuredClone(
@@ -358,7 +365,7 @@ function teacher(s) {
       ${s.seconds ? "<button data-help>Как подключиться</button>" : `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>`}</div>`;
   }
   return `<div class="top">${side}<section class="board"><div class="between"><h1 class="title"><b>Мой</b> класс</h1>
-    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div><div class="lessonBar">${controls || "<button disabled>Внимание на экран</button>"}${bulkButton("class", true)}${bulkButton("class", false)}<button data-tasks="class">Приложения</button><button data-arrange>${icon("grid", 16)} Сетка</button><div class="powerPair"><button data-power="off" title="Выключить ПК" aria-label="Выключить ПК">${icon("power", 18)}</button><button data-power="restart" title="Перезагрузить ПК" aria-label="Перезагрузить ПК">${icon("restart", 18)}</button></div></div>${timer}${requests}${content}</section></div>`;
+    ${!s.seconds && known.length ? `<button class="dark" data-action="open">${icon("plus")}Добавить ПК</button>` : `<span class="status">${icon("network", 17)}Локальная сеть</span>`}</div><div class="lessonBar">${controls || "<button disabled>Внимание на экран</button>"}${listSwitch("class")}${listSwitch("class", true)}<button data-tasks="class">Приложения</button><button data-arrange>${icon("grid", 16)} Сетка</button><div class="powerPair"><button data-power="off" title="Выключить ПК" aria-label="Выключить ПК">${icon("power", 18)}</button><button data-power="restart" title="Перезагрузить ПК" aria-label="Перезагрузить ПК">${icon("restart", 18)}</button></div></div>${timer}${requests}${content}</section></div>`;
 }
 function student(s) {
   const id = s.selected;
@@ -389,7 +396,7 @@ function student(s) {
     ${id && !known ? '<button data-action="cancel">Отменить</button>' : ""}
     ${known ? '<button data-hide class="dark">Свернуть в трей</button>' : ""}</div>
     <div class="foot"><small>${esc(s.name)} · ID ${short(s.id)}</small>
-      <div class="actions">${!known && !online ? "<button data-manual>Ввести IP</button>" : ""}</div></div></section>`;
+      <div class="actions">${!online && !peer?.code ? "<button data-manual>Ввести IP</button>" : ""}</div></div></section>`;
 }
 function updatePanel(s) {
   const u = s.updates;
@@ -432,8 +439,9 @@ window.lockSettings = () => {
 };
 function preferences(mode = "unlock") {
   const teacher = state.role === "teacher",
-    first = !state.protected;
-  if (teacher && mode === "unlock") mode = "save";
+    first =
+      !state.protected && (teacher || state.startup === null || Object.keys(state.trusted).length > 0);
+  if ((teacher || (!first && !state.protected)) && mode === "unlock") mode = "save";
   if (first) mode = teacher || state.startup === null ? "save" : "waiting";
   const settings = mode === "save",
     auth = mode === "unlock",
@@ -450,12 +458,15 @@ function preferences(mode = "unlock") {
     content = `${first ? `<h2>${teacher ? "PIN педагога" : "Ученик"}</h2>` : tiles(state.role)}
 ${!teacher ? '<p class="hint">Педагог видит имена программ и сайт активной вкладки. Крестик сворачивает окно в трей.</p>' : ""}
 <label class="startup"><input name="startup" type="checkbox" ${state.startup !== false ? "checked" : ""}><span>Запускать при входе в Windows<small>${teacher ? "Открывать окно педагога" : "Показывать только значок в трее"}</small></span></label>
+${teacher && !first ? `<button type="button" class="settingsUpdates" data-updates>${icon("update", 18)} Обновления <small>v${esc(state.version)}</small></button>` : ""}
 ${teacher && !first ? pinField("current", "Текущий PIN", false) : ""}
 ${teacher ? pinField("new_pin", first ? "Задай PIN" : "Новый PIN · если хочешь сменить", first) + pinField("repeat", "Повтори PIN", first) : ""}
 ${!teacher && !first ? `<div class="manage">${state.trusted[state.selected] ? '<button type="button" data-disconnect>Отключиться</button>' : ""}<button type="button" data-exit>Выйти из программы</button></div>` : ""}`;
   } else if (auth)
     content = `<div class="gate">${icon("lock", 26)}<h2>Настройки</h2></div>${pinField("current", "PIN педагога")}`;
-  else if (waiting) content = "<p>Настройки откроются после получения PIN от педагога.</p>";
+  else if (waiting)
+    content =
+      "<p>Этот ПК привязан, но ещё не получил PIN. Укажи IP педагога в главном окне или удали привязку на ПК педагога и подключись снова.</p>";
   else content = mode === "exit" ? "<h2>Выйти из программы?</h2>" : "<h2>Удалить привязку?</h2>";
   dialog.className = "preferences";
   dialog.innerHTML = `<form data-mode="${mode}" autocomplete="off">${content}<p id="prefError" role="alert"></p>
@@ -701,8 +712,8 @@ function renderPage(s, force = false) {
   if (dialog.open && dialog.classList.contains("updates")) updatePanel(s);
   root.className = s.role;
   const markup = `<header><div class="brand">${brand}Дирижёр<span class="badge">${isTeacher ? "Педагог" : "Ученик"}</span></div>
-    <div class="row"><small class="version">v${esc(s.version)}</small>
-    ${isTeacher ? `<button class="update-button ${s.updates.can_install ? "available" : ""}" data-updates aria-label="Обновления">${icon("update", 18)}<span>${s.updates.can_install ? "Доступна " + esc(s.updates.available) : "Обновления"}</span></button>` : ""}
+    <div class="row">
+    ${isTeacher && s.updates.can_install ? `<button class="update-button available" data-updates aria-label="Обновления">${icon("update", 18)}<span>Доступна ${esc(s.updates.available)}</span></button>` : ""}
     <button class="round" data-settings title="Настройки" aria-label="Настройки">${icon("settings", 22)}</button>
     <button class="round" data-help title="Помощь" aria-label="Помощь">${icon("help", 22)}</button></div></header>
     ${[s.error, s.notice, !isTeacher && s.updates.info]
@@ -723,7 +734,27 @@ function renderPage(s, force = false) {
       }
     const outgoing =
       sizes.has("ticker") && !s.seconds ? [...root.querySelectorAll(".ticker,.requests")] : [];
+    const locks = new Map(
+      [...root.querySelectorAll(".lessonBar [data-list]")].map((b) => [
+        b.dataset.list,
+        b.getAttribute("aria-pressed"),
+      ]),
+    );
     root.innerHTML = markup;
+    if (!reduced())
+      for (const b of root.querySelectorAll(".lessonBar [data-list]")) {
+        const from = locks.get(b.dataset.list),
+          to = b.getAttribute("aria-pressed");
+        if (from && from !== to)
+          b.querySelector(".bow").animate(
+            [
+              { transform: from === "false" ? "rotate(-30deg)" : "rotate(0)" },
+              { transform: "translateY(-2px) rotate(-12deg)" },
+              { transform: to === "false" ? "rotate(-30deg)" : "rotate(0)" },
+            ],
+            { duration: 320, easing: "ease-out" },
+          );
+      }
     if (outgoing.length) {
       const anchor = root.querySelector(".lessonBar");
       const gap = parseFloat(getComputedStyle(anchor.parentElement).rowGap);
@@ -827,6 +858,12 @@ document.addEventListener("click", (event) => {
     enter(byId("taskList"));
   }
   if (d.remember) send("remember", { id: dialog.dataset.pc, exe: d.remember });
+  if (d.list === "sites") {
+    const id = d.scope,
+      policy = policyFor(id);
+    policy.denied = d.bulk === "on" ? state.sites[id] : [];
+    return send("policy", { id, policy });
+  }
   if (d.toggle || d.bulk) {
     const id = d.scope || dialog.dataset.pc;
     send("toggle", {
@@ -844,7 +881,7 @@ document.addEventListener("click", (event) => {
   if ("exit" in d) preferences("exit");
   if ("hide" in d) window.ipc.postMessage("tray:hide");
   if ("updates" in d) {
-    dialog.classList.add("updates");
+    dialog.className = "updates";
     updatePanel(state);
     dialog.showModal();
   }
@@ -903,7 +940,7 @@ document.addEventListener("click", (event) => {
   if ("manual" in d) {
     modal(
       "Адрес педагога",
-      `<p>Введи локальный IPv4 с компьютера педагога. Для автоматического поиска оставь поле пустым.</p><input name="ip" aria-label="IPv4" value="${esc(state.manual)}" autocomplete="off" placeholder="192.168.1.10" autofocus maxlength="15">`,
+      `<p>Введи локальный IPv4 с компьютера педагога. Для автоматического поиска оставь поле пустым.</p><input name="ip" aria-label="IPv4" value="${esc(state.manual || "")}" autocomplete="off" placeholder="192.168.1.10" autofocus maxlength="15">`,
       "Найти",
       'class="dark"',
     );
